@@ -162,7 +162,7 @@ param(
     [string]$StartPath = 'Dbx:\',
     [string]$Pattern = "*'s conflicted copy*",
     [switch]$IncludeNonZero,
-    [string]$ModulePath = (Join-Path $PSScriptRoot 'src\DbxProvider\bin\Debug\net8.0\DbxProvider.psd1'),
+    [string]$ModulePath = (Join-Path $PSScriptRoot 'src\DbxProvider\bin\Debug\net10.0\DbxProvider.psd1'),
     [switch]$Delete,
     [switch]$SkipScan,
     [ValidateRange(1, 1000)]
