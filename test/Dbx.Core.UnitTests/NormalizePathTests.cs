@@ -82,6 +82,29 @@ public class NormalizePathTests
     }
 
     [Theory]
+    // API forms are lowercase; other casings stay drive qualifiers.
+    [InlineData("Ns:foo", "/foo")]
+    [InlineData("ID:foo", "/foo")]
+    // A drive-qualified provider path on a drive named like an API prefix.
+    [InlineData("id:\\foo", "/foo")]
+    [InlineData("rev:/foo", "/foo")]
+    public void ApiPrefixLookalikes_AreDriveQualifiers(string input, string expected)
+    {
+        DropboxServiceClient.NormalizePath(input).Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("id:a4ayc_80_OEAAAAAAAAAXw", true)]
+    [InlineData("id:a4ayc_80_OEAAAAAAAAAXw/sub/file.txt", false)]
+    [InlineData("id:", false)]
+    [InlineData("/A/b.txt", false)]
+    [InlineData("rev:a1c10ce0dd78", false)]
+    public void IsBareFileId_OnlyForIdsWithoutSubPath(string input, bool expected)
+    {
+        DropboxServiceClient.IsBareFileId(input).Should().Be(expected);
+    }
+
+    [Theory]
     [InlineData("Dbx:")]
     [InlineData("Dbx:\\")]
     public void DriveQualifiedRoot_NormalizesToEmpty(string input)

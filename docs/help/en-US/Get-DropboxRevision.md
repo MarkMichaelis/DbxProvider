@@ -92,6 +92,7 @@ Accept wildcard characters: False
 
 How to find the file's history. ``Path`` (the default) lists only revisions written at the current path.
 ``Id`` follows the file across moves and renames, so it also returns versions from before the file reached its current folder.
+For a deleted file, which has no id, ``Id`` falls back to path history. A folder has no revisions and is rejected.
 
 ```yaml
 Type: RevisionListMode

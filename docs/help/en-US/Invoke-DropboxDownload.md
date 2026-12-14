@@ -125,23 +125,6 @@ Accept pipeline input: True (ByPropertyName, ByValue)
 Accept wildcard characters: False
 ```
 
-### -Rev
-
-Revision ID (the ``Rev`` property from ``Get-DropboxRevision``) of an older version to download instead of the current one.
-This is read-only: nothing is restored, so the file's history gains no new entry. Passing ``-Path "rev:<rev>"`` does the same.
-
-```yaml
-Type: String
-Parameter Sets: (All)
-Aliases:
-
-Required: False
-Position: Named
-Default value: None
-Accept pipeline input: False
-Accept wildcard characters: False
-```
-
 ### -ProgressAction
 
 Standard PowerShell common parameter that controls how progress records
@@ -151,6 +134,24 @@ are reported. See [about_CommonParameters](https://learn.microsoft.com/powershel
 Type: ActionPreference
 Parameter Sets: (All)
 Aliases: proga
+
+Required: False
+Position: Named
+Default value: None
+Accept pipeline input: False
+Accept wildcard characters: False
+```
+
+### -Rev
+
+Revision ID, with or without a ``rev:`` prefix (the ``Rev`` property from ``Get-DropboxRevision``), of an older version to download instead of the current one.
+This is read-only: nothing is restored, so the file's history gains no new entry. Passing ``-Path "rev:<rev>"`` does the same.
+The revision alone selects the content; ``-Path`` only labels it, so make sure the revision came from that file.
+
+```yaml
+Type: String
+Parameter Sets: (All)
+Aliases:
 
 Required: False
 Position: Named
