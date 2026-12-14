@@ -22,10 +22,18 @@ namespace DbxProvider.Cmdlets
         [Parameter]
         public SwitchParameter Force { get; set; }
 
+        /// <summary>Downloads this exact revision (from <c>Get-DropboxRevision</c>)
+        /// instead of the current version. Read-only: nothing is restored, so the
+        /// file's history is unchanged. <c>-Path "rev:&lt;rev&gt;"</c> works too.</summary>
+        [Parameter]
+        [ValidateNotNullOrEmpty]
+        public string? Rev { get; set; }
+
         protected override void ProcessRecord()
         {
             try
             {
+                var source = string.IsNullOrEmpty(Rev) ? Path : "rev:" + Rev;
                 var resolvedDest = GetUnresolvedProviderPathFromPSPath(Destination);
 
                 if (File.Exists(resolvedDest) && !Force)
@@ -37,7 +45,7 @@ namespace DbxProvider.Cmdlets
                 }
 
                 var service = GetService();
-                var bytes = Run(ct => service.DownloadBytesAsync(Path, cancellationToken: ct));
+                var bytes = Run(ct => service.DownloadBytesAsync(source, cancellationToken: ct));
 
                 // Ensure destination directory exists
                 var dir = System.IO.Path.GetDirectoryName(resolvedDest);
@@ -48,7 +56,7 @@ namespace DbxProvider.Cmdlets
 
                 File.WriteAllBytes(resolvedDest, bytes);
                 WriteObject(new FileInfo(resolvedDest));
-                WriteVerbose($"Downloaded {Path} to {resolvedDest} ({bytes.Length:N0} bytes)");
+                WriteVerbose($"Downloaded {source} to {resolvedDest} ({bytes.Length:N0} bytes)");
             }
             catch (Exception ex) when (ex is not PipelineStoppedException)
             {

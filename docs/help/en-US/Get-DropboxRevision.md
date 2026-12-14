@@ -14,7 +14,7 @@ Lists historical revisions of a Dropbox file.
 ## SYNTAX
 
 ```
-Get-DropboxRevision [-Path] <String> [-Limit <Int32>] [-DriveName <String>]
+Get-DropboxRevision [-Path] <String> [-Limit <Int32>] [-Mode <RevisionListMode>] [-DriveName <String>]
  [-ProgressAction <ActionPreference>] [<CommonParameters>]
 ```
 
@@ -22,7 +22,11 @@ Get-DropboxRevision [-Path] <String> [-Limit <Int32>] [-DriveName <String>]
 
 Returns up to `-Limit` revisions for a file, newest first, as
 `DropboxRevision` objects. Each revision exposes its `Rev` ID,
-which is the value passed to `Restore-DropboxRevision` to roll back.
+which is the value passed to `Restore-DropboxRevision` to roll back,
+or to `Invoke-DropboxDownload -Rev` to read that version without
+restoring it. By default only revisions written at the file's current
+path are listed; use `-Mode Id` to follow the file across moves and
+renames.
 
 ## EXAMPLES
 
@@ -40,6 +44,13 @@ PS> Get-DropboxRevision -Path "/notes.txt" -Limit 50 | Format-Table Rev, ServerM
 ```
 
 Lists up to 50 revisions in a compact table.
+
+### Example 3
+```powershell
+PS> Get-DropboxRevision -Path "/Photos/2003/img.jpg" -Mode Id -Limit 100
+```
+
+Lists up to 100 revisions, including those written before the file was moved into ``/Photos/2003``.
 
 ## PARAMETERS
 
@@ -63,7 +74,7 @@ Accept wildcard characters: False
 
 ### -Limit
 
-Maximum number of revisions to return. Defaults to 10.
+Maximum number of revisions to return, from 1 to 100 (the Dropbox API limit). Defaults to 10.
 
 ```yaml
 Type: Int32
@@ -73,6 +84,24 @@ Aliases:
 Required: False
 Position: Named
 Default value: None
+Accept pipeline input: False
+Accept wildcard characters: False
+```
+
+### -Mode
+
+How to find the file's history. ``Path`` (the default) lists only revisions written at the current path.
+``Id`` follows the file across moves and renames, so it also returns versions from before the file reached its current folder.
+
+```yaml
+Type: RevisionListMode
+Parameter Sets: (All)
+Aliases:
+Accepted values: Path, Id
+
+Required: False
+Position: Named
+Default value: Path
 Accept pipeline input: False
 Accept wildcard characters: False
 ```
