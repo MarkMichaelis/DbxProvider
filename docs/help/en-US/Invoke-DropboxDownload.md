@@ -14,7 +14,7 @@ Downloads a file from Dropbox to local disk.
 ## SYNTAX
 
 ```
-Invoke-DropboxDownload [-Path] <String> [-Destination] <String> [-Force] [-DriveName <String>]
+Invoke-DropboxDownload [-Path] <String> [-Destination] <String> [-Force] [-Rev <String>] [-DriveName <String>]
  [-ProgressAction <ActionPreference>] [<CommonParameters>]
 ```
 
@@ -48,6 +48,14 @@ PS> Get-ChildItem Dbx:\Reports\*.pdf | Invoke-DropboxDownload -Destination .\rep
 ```
 
 Pipes Dropbox items into the cmdlet via the ``FullName`` alias to bulk-download a folder.
+
+### Example 4
+```powershell
+PS> $old = Get-DropboxRevision /photo.jpg -Mode Id -Limit 100 | Select-Object -Last 1
+PS> Invoke-DropboxDownload /photo.jpg -Rev $old.Rev -Destination .\photo.oldest.jpg
+```
+
+Downloads the oldest known version of ``/photo.jpg`` without restoring it, so the file's version history is unchanged.
 
 ## PARAMETERS
 
@@ -114,6 +122,23 @@ Required: True
 Position: 0
 Default value: None
 Accept pipeline input: True (ByPropertyName, ByValue)
+Accept wildcard characters: False
+```
+
+### -Rev
+
+Revision ID (the ``Rev`` property from ``Get-DropboxRevision``) of an older version to download instead of the current one.
+This is read-only: nothing is restored, so the file's history gains no new entry. Passing ``-Path "rev:<rev>"`` does the same.
+
+```yaml
+Type: String
+Parameter Sets: (All)
+Aliases:
+
+Required: False
+Position: Named
+Default value: None
+Accept pipeline input: False
 Accept wildcard characters: False
 ```
 

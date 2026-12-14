@@ -67,6 +67,21 @@ public class NormalizePathTests
     }
 
     [Theory]
+    // Dropbox API path forms must reach the API untouched: "rev:" selects an
+    // exact file version, "id:" a file by its id, "ns:" a namespace root.
+    // Treating their prefix as a drive qualifier sent "/<rev>" and the API
+    // answered path/not_found.
+    [InlineData("rev:a1c10ce0dd78", "rev:a1c10ce0dd78")]
+    [InlineData("id:a4ayc_80_OEAAAAAAAAAXw", "id:a4ayc_80_OEAAAAAAAAAXw")]
+    [InlineData("id:a4ayc_80_OEAAAAAAAAAXw/sub/file.txt", "id:a4ayc_80_OEAAAAAAAAAXw/sub/file.txt")]
+    [InlineData("ns:1234567/Folder/file.txt", "ns:1234567/Folder/file.txt")]
+    [InlineData("ns:1234567\\Folder\\file.txt", "ns:1234567/Folder/file.txt")]
+    public void ApiPathForms_ArePreserved(string input, string expected)
+    {
+        DropboxServiceClient.NormalizePath(input).Should().Be(expected);
+    }
+
+    [Theory]
     [InlineData("Dbx:")]
     [InlineData("Dbx:\\")]
     public void DriveQualifiedRoot_NormalizesToEmpty(string input)

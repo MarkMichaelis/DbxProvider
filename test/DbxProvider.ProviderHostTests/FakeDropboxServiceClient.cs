@@ -153,6 +153,38 @@ public class FakeDropboxServiceClient : DropboxServiceClient
                 : new List<DropboxRevision>());
     }
 
+    /// <summary>Revision history keyed by file id, returned by id-mode listing so
+    /// tests can model versions written before a file was moved.</summary>
+    public Dictionary<string, List<DropboxRevision>> RevisionsById { get; } =
+        new(System.StringComparer.Ordinal);
+
+    /// <summary>Path mode delegates to <see cref="RevisionsByPath"/>; id mode
+    /// resolves the path to the item's id and returns <see cref="RevisionsById"/>.</summary>
+    public override Task<List<DropboxRevision>> ListRevisionsAsync(
+        string path, int limit, RevisionListMode mode, CancellationToken cancellationToken = default)
+    {
+        if (mode == RevisionListMode.Path)
+            return ListRevisionsAsync(path, limit, cancellationToken);
+        var norm = NormalizePath(path);
+        var id = norm.StartsWith("id:", System.StringComparison.Ordinal)
+            ? norm
+            : _items.FirstOrDefault(i => i.Path == norm)?.Id ?? "";
+        return Task.FromResult(
+            RevisionsById.TryGetValue(id, out var revisions)
+                ? revisions
+                : new List<DropboxRevision>());
+    }
+
+    /// <summary>Returns the in-memory bytes for a path, including <c>rev:</c>
+    /// version paths seeded into <see cref="FileBytes"/>.</summary>
+    public override Task<byte[]> DownloadBytesAsync(string path, CancellationToken cancellationToken = default)
+    {
+        var norm = NormalizePath(path);
+        if (!FileBytes.TryGetValue(norm, out var bytes))
+            throw new System.IO.FileNotFoundException("Not found: " + norm);
+        return Task.FromResult(bytes);
+    }
+
     public override Task<DropboxItem> UploadAsync(string path, System.IO.Stream content, WriteMode? mode = null, CancellationToken cancellationToken = default)
     {
         var norm = NormalizePath(path);

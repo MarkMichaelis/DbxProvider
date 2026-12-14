@@ -74,6 +74,11 @@ namespace IntelliTect.Dropbox
             if (string.IsNullOrEmpty(path) || path == "\\" || path == "/" || path == ".")
                 return "";
             path = path.Replace('\\', '/');
+            // Dropbox API path forms ("rev:<rev>", "id:<id>[/...]", "ns:<id>[/...]")
+            // select a version, an item by id, or a namespace root. They must reach
+            // the API untouched, so recognise them before the drive-qualifier rule.
+            if (IsApiPathForm(path))
+                return path.TrimEnd('/');
             // Strip a leading PowerShell drive qualifier (e.g. "Dbx:/Folder/file"
             // produced when a provider path such as "Dbx:\Folder\file" is piped into
             // a Dropbox API cmdlet). Dropbox file/folder names cannot contain ':', so
@@ -91,6 +96,20 @@ namespace IntelliTect.Dropbox
             if (!path.StartsWith("/"))
                 path = "/" + path;
             return path.TrimEnd('/');
+        }
+
+        private static bool IsApiPathForm(string path)
+        {
+            foreach (var prefix in new[] { "rev:", "id:", "ns:" })
+            {
+                if (path.Length > prefix.Length
+                    && path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                    && path[prefix.Length] != '/')
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         #endregion
@@ -284,7 +303,10 @@ namespace IntelliTect.Dropbox
             return (await response.GetContentAsStreamAsync(), MapMetadataToItem(response.Response));
         }
 
-        public Task<byte[]> DownloadBytesAsync(string path, CancellationToken cancellationToken = default) =>
+        /// <summary>Downloads a file's bytes. <paramref name="path"/> may be a
+        /// <c>rev:&lt;rev&gt;</c> path to read one exact older version without
+        /// restoring it.</summary>
+        public virtual Task<byte[]> DownloadBytesAsync(string path, CancellationToken cancellationToken = default) =>
             RetryAsync(_ => DownloadBytesCoreAsync(path), cancellationToken);
 
         private async Task<byte[]> DownloadBytesCoreAsync(string path)
@@ -542,11 +564,29 @@ namespace IntelliTect.Dropbox
         #region Files - Revisions
 
         public virtual Task<List<DropboxRevision>> ListRevisionsAsync(string path, int limit = 10, CancellationToken cancellationToken = default) =>
-            RetryAsync(_ => ListRevisionsCoreAsync(path, limit), cancellationToken);
+            RetryAsync(_ => ListRevisionsCoreAsync(path, limit, RevisionListMode.Path), cancellationToken);
 
-        private async Task<List<DropboxRevision>> ListRevisionsCoreAsync(string path, int limit = 10)
+        /// <summary>Lists a file's revisions. <see cref="RevisionListMode.Id"/>
+        /// follows the file across moves and renames; <see cref="RevisionListMode.Path"/>
+        /// lists only revisions written at the current path.</summary>
+        public virtual Task<List<DropboxRevision>> ListRevisionsAsync(string path, int limit, RevisionListMode mode, CancellationToken cancellationToken = default) =>
+            RetryAsync(_ => ListRevisionsCoreAsync(path, limit, mode), cancellationToken);
+
+        private async Task<List<DropboxRevision>> ListRevisionsCoreAsync(string path, int limit, RevisionListMode mode)
         {
-            var result = await _client.Files.ListRevisionsAsync(NormalizePath(path), limit: (ulong)limit);
+            var target = NormalizePath(path);
+            ListRevisionsMode apiMode = ListRevisionsMode.Path.Instance;
+            if (mode == RevisionListMode.Id)
+            {
+                apiMode = ListRevisionsMode.Id.Instance;
+                if (!target.StartsWith("id:", StringComparison.OrdinalIgnoreCase))
+                {
+                    var metadata = await _client.Files.GetMetadataAsync(target);
+                    target = metadata.AsFile?.Id
+                        ?? throw new InvalidOperationException($"'{path}' is not a file.");
+                }
+            }
+            var result = await _client.Files.ListRevisionsAsync(target, apiMode, (ulong)limit);
             return result.Entries.Select(e => new DropboxRevision
             {
                 Name = e.Name,

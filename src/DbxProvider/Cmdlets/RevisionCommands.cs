@@ -14,15 +14,25 @@ namespace DbxProvider.Cmdlets
         [Alias("FullName")]
         public string Path { get; set; } = string.Empty;
 
+        /// <summary>Maximum revisions to return (Dropbox allows 1-100).</summary>
         [Parameter]
+        [ValidateRange(1, 100)]
         public int Limit { get; set; } = 10;
+
+        /// <summary><c>Path</c> (default) lists revisions written at the current
+        /// path. <c>Id</c> follows the file across moves and renames, so it also
+        /// returns versions from before the file reached its current folder.</summary>
+        [Parameter]
+        public RevisionListMode Mode { get; set; } = RevisionListMode.Path;
 
         protected override void ProcessRecord()
         {
             try
             {
                 var service = GetService();
-                var revisions = Run(ct => service.ListRevisionsAsync(Path, Limit, cancellationToken: ct));
+                var revisions = Mode == RevisionListMode.Path
+                    ? Run(ct => service.ListRevisionsAsync(Path, Limit, cancellationToken: ct))
+                    : Run(ct => service.ListRevisionsAsync(Path, Limit, Mode, ct));
                 foreach (var rev in revisions)
                 {
                     WriteObject(rev);

@@ -79,6 +79,15 @@ namespace IntelliTect.Dropbox
         public bool IsDeleted { get; set; }
     }
 
+    /// <summary>How <c>list_revisions</c> finds a file's history.</summary>
+    public enum RevisionListMode
+    {
+        /// <summary>Only revisions written at the file's current path.</summary>
+        Path,
+        /// <summary>Every revision of the file, following moves and renames.</summary>
+        Id,
+    }
+
     public class DropboxSharedLink
     {
         public string Url { get; set; } = string.Empty;
