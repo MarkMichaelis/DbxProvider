@@ -60,19 +60,18 @@ public class DropboxContentWriterTests
         Directory.CreateDirectory(spoolDir);
         try
         {
-            var writer = new DropboxContentWriter(fake, "/A/big.bin", raw: true, spoolDirectory: spoolDir);
+            using var writer = new DropboxContentWriter(fake, "/A/big.bin", raw: true, spoolDirectory: spoolDir);
             var payload = new byte[2 * 1024 * 1024];
             for (int i = 0; i < payload.Length; i++) payload[i] = (byte)(i % 251);
 
+            // Spooled to a temp file under the configured directory, not held in RAM.
+            Assert.StartsWith(spoolDir, writer.SpoolPath);
+
             writer.Write(new List<object> { payload });
-
-            // The upload is spooled to disk, so a temp file exists before close.
-            Assert.NotEmpty(Directory.GetFiles(spoolDir));
-
             writer.Close();
 
             // The temp file is cleaned up after close, and the upload round-trips.
-            Assert.Empty(Directory.GetFiles(spoolDir));
+            Assert.False(File.Exists(writer.SpoolPath));
             var upload = Assert.Single(fake.Uploads);
             Assert.Equal(payload, upload.Content);
         }

@@ -33,10 +33,13 @@ namespace DbxProvider.Provider
             // buffer is already positioned past the existing content and StreamWriter
             // suppresses the UTF-8 preamble instead of injecting a BOM mid-file.
             var directory = spoolDirectory ?? Path.GetTempPath();
-            var tempPath = Path.Combine(directory, "dbxupload-" + Guid.NewGuid().ToString("N") + ".tmp");
-            _buffer = new FileStream(tempPath, FileMode.CreateNew, FileAccess.ReadWrite,
+            SpoolPath = Path.Combine(directory, "dbxupload-" + Guid.NewGuid().ToString("N") + ".tmp");
+            _buffer = new FileStream(SpoolPath, FileMode.CreateNew, FileAccess.ReadWrite,
                 FileShare.Read, 81920, FileOptions.DeleteOnClose);
         }
+
+        /// <summary>The temporary file the upload is spooled to; deleted on close.</summary>
+        internal string SpoolPath { get; }
 
         public IList Write(IList content)
         {
