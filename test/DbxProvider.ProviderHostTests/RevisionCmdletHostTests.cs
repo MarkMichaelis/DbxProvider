@@ -97,6 +97,36 @@ public class RevisionCmdletHostTests
     }
 
     [Fact]
+    public void Download_WithRevAlreadyPrefixed_IsNotDoublePrefixed()
+    {
+        var dest = Path.Combine(Path.GetTempPath(), "dbx-rev-" + Guid.NewGuid().ToString("N") + ".jpg");
+        try
+        {
+            Run(
+                f => f.FileBytes["rev:0123456789abc"] = new byte[] { 7 },
+                $"Invoke-DropboxDownload -Path '/A/b.jpg' -Rev 'rev:0123456789abc' -Destination '{dest}' | Out-Null");
+
+            Assert.Equal(new byte[] { 7 }, File.ReadAllBytes(dest));
+        }
+        finally
+        {
+            if (File.Exists(dest)) File.Delete(dest);
+        }
+    }
+
+    [Theory]
+    [InlineData("not a rev")]
+    [InlineData("/A/b.jpg")]
+    public void Download_WithMalformedRev_IsRejected(string rev)
+    {
+        var ex = Record.Exception(() => Run(_ => { },
+            $"Invoke-DropboxDownload -Path '/A/b.jpg' -Rev '{rev}' -Destination 'x.jpg'"));
+
+        Assert.NotNull(ex);
+        Assert.Contains("Rev", ex!.ToString());
+    }
+
+    [Fact]
     public void Download_WithoutRev_StillWritesCurrentVersion()
     {
         var dest = Path.Combine(Path.GetTempPath(), "dbx-rev-" + Guid.NewGuid().ToString("N") + ".jpg");

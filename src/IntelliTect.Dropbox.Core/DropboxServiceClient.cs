@@ -98,12 +98,21 @@ namespace IntelliTect.Dropbox
             return path.TrimEnd('/');
         }
 
+        private static readonly string[] ApiPathPrefixes = { "rev:", "id:", "ns:" };
+
+        /// <summary>True for a bare file id ("id:xyz", no sub-path), which
+        /// list_revisions accepts directly in id mode.</summary>
+        public static bool IsBareFileId(string path) =>
+            path.Length > 3 && path.StartsWith("id:", StringComparison.Ordinal) && path.IndexOf('/') < 0;
+
         private static bool IsApiPathForm(string path)
         {
-            foreach (var prefix in new[] { "rev:", "id:", "ns:" })
+            // Dropbox's own forms are lowercase; matching them exactly keeps a
+            // PowerShell drive named e.g. "Ns" working as a drive qualifier.
+            foreach (var prefix in ApiPathPrefixes)
             {
                 if (path.Length > prefix.Length
-                    && path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                    && path.StartsWith(prefix, StringComparison.Ordinal)
                     && path[prefix.Length] != '/')
                 {
                     return true;
@@ -576,14 +585,29 @@ namespace IntelliTect.Dropbox
         {
             var target = NormalizePath(path);
             ListRevisionsMode apiMode = ListRevisionsMode.Path.Instance;
-            if (mode == RevisionListMode.Id)
+            if (mode == RevisionListMode.Id && IsBareFileId(target))
             {
                 apiMode = ListRevisionsMode.Id.Instance;
-                if (!target.StartsWith("id:", StringComparison.OrdinalIgnoreCase))
+            }
+            else if (mode == RevisionListMode.Id)
+            {
+                Metadata? metadata = null;
+                try
                 {
-                    var metadata = await _client.Files.GetMetadataAsync(target);
-                    target = metadata.AsFile?.Id
-                        ?? throw new InvalidOperationException($"'{path}' is not a file.");
+                    metadata = await _client.Files.GetMetadataAsync(target);
+                }
+                catch (ApiException<GetMetadataError> ex)
+                    when (ex.ErrorResponse.IsPath && ex.ErrorResponse.AsPath.Value.IsNotFound)
+                {
+                    // A deleted file has no id to resolve. Path mode still lists
+                    // its revisions, so fall back instead of failing.
+                }
+                if (metadata is FolderMetadata)
+                    throw new ArgumentException($"'{path}' is a folder; only files have revisions.", nameof(path));
+                if (metadata?.AsFile?.Id is { } id)
+                {
+                    target = id;
+                    apiMode = ListRevisionsMode.Id.Instance;
                 }
             }
             var result = await _client.Files.ListRevisionsAsync(target, apiMode, (ulong)limit);

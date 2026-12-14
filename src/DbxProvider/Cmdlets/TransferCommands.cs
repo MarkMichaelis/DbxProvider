@@ -24,16 +24,19 @@ namespace DbxProvider.Cmdlets
 
         /// <summary>Downloads this exact revision (from <c>Get-DropboxRevision</c>)
         /// instead of the current version. Read-only: nothing is restored, so the
-        /// file's history is unchanged. <c>-Path "rev:&lt;rev&gt;"</c> works too.</summary>
+        /// file's history is unchanged. The revision alone selects the content;
+        /// <c>-Path</c> only labels it. <c>-Path "rev:&lt;rev&gt;"</c> works too.</summary>
         [Parameter]
-        [ValidateNotNullOrEmpty]
+        [ValidatePattern("^(rev:)?[0-9a-fA-F]{9,}$")]
         public string? Rev { get; set; }
 
         protected override void ProcessRecord()
         {
             try
             {
-                var source = string.IsNullOrEmpty(Rev) ? Path : "rev:" + Rev;
+                var source = string.IsNullOrEmpty(Rev)
+                    ? Path
+                    : "rev:" + (Rev!.StartsWith("rev:", StringComparison.Ordinal) ? Rev.Substring(4) : Rev);
                 var resolvedDest = GetUnresolvedProviderPathFromPSPath(Destination);
 
                 if (File.Exists(resolvedDest) && !Force)
