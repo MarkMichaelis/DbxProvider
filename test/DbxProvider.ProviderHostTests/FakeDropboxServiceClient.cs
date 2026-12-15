@@ -146,6 +146,8 @@ public class FakeDropboxServiceClient : DropboxServiceClient
     public override Task<List<DropboxRevision>> ListRevisionsAsync(
         string path, int limit = 10, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (ListRevisionsException != null) throw ListRevisionsException;
         var norm = NormalizePath(path);
         return Task.FromResult(
             RevisionsByPath.TryGetValue(norm, out var revisions)
@@ -196,7 +198,7 @@ public class FakeDropboxServiceClient : DropboxServiceClient
         if (DownloadException != null) throw DownloadException;
         var norm = NormalizePath(path);
         if (!FileBytes.TryGetValue(norm, out var bytes))
-            throw new System.IO.FileNotFoundException("Not found: " + norm);
+            throw new DropboxPathNotFoundException(norm);
         var item = _items.FirstOrDefault(i => i.Path == norm)
             ?? new DropboxItem { Name = norm.TrimStart('/'), Path = norm, IsFolder = false, Id = "id:" + norm, Length = (ulong)bytes.Length };
         return Task.FromResult(((System.IO.Stream)new System.IO.MemoryStream(bytes, writable: false), item));
@@ -241,10 +243,12 @@ public class FakeDropboxServiceClient : DropboxServiceClient
     public override Task<DropboxItem> GetMetadataAsync(string path, bool includeDeleted = false, CancellationToken cancellationToken = default)
     {
         var norm = NormalizePath(path);
+        if (MetadataFailures.TryGetValue(norm, out var failure)) throw failure;
         if (string.IsNullOrEmpty(norm))
             return Task.FromResult(new DropboxItem { Name = "", Path = "/", IsFolder = true, Id = "root" });
+        cancellationToken.ThrowIfCancellationRequested();
         var item = _items.FirstOrDefault(i => i.Path == norm)
-            ?? throw new System.IO.FileNotFoundException("Not found: " + norm);
+            ?? throw new DropboxPathNotFoundException(norm);
         return Task.FromResult(item);
     }
 
@@ -296,5 +300,123 @@ public class FakeDropboxServiceClient : DropboxServiceClient
         }
         if (processed > 0) onItemsProcessed?.Invoke(processed);
         return Task.FromResult<IReadOnlyList<DropboxBatchDeleteError>>(failures);
+    }
+
+    // ---- Version history model (Compare-DropboxLocalCopy / Remove-DropboxLocalCopy) ----
+
+    private int _revCounter;
+    private readonly Dictionary<string, byte[]> _revisionBytes = new(System.StringComparer.Ordinal);
+
+    /// <summary>Metadata lookups that fail with the given exception (keyed by normalized
+    /// path), to prove an API failure is reported as an error and never as "not found".</summary>
+    public Dictionary<string, Exception> MetadataFailures { get; } = new(System.StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>When set, <see cref="RestoreAsync"/> throws this, to simulate a restore that fails after an upload.</summary>
+    public Exception? RestoreException { get; set; }
+
+    /// <summary>When set, <see cref="ListRevisionsAsync"/> throws this.</summary>
+    public Exception? ListRevisionsException { get; set; }
+
+    /// <summary>Runs at the start of every version upload, with the normalized path --
+    /// for example to cancel a token, or to edit the file "from another device".</summary>
+    public Action<string>? OnUploadVersion { get; set; }
+
+    /// <summary>When set, a version upload throws this before anything reaches the store.</summary>
+    public Exception? UploadVersionFailsBeforeCommit { get; set; }
+
+    /// <summary>When set, a version upload stores the new revision and then throws this,
+    /// like a response lost after Dropbox committed the write.</summary>
+    public Exception? UploadVersionFailsAfterCommit { get; set; }
+
+    /// <summary>Every version upload, in order: (path, expected rev, content).</summary>
+    public List<(string Path, string ExpectedRev, byte[] Content)> VersionUploads { get; } = new();
+
+    /// <summary>Every restore, in order: (path, rev).</summary>
+    public List<(string Path, string Rev)> Restores { get; } = new();
+
+    /// <summary>Creates (or replaces) a live file with <paramref name="content"/> as a new
+    /// revision, computing its real Dropbox content hash. Returns the new metadata.</summary>
+    public DropboxItem SeedFile(string path, byte[] content, DateTime? clientModified = null)
+    {
+        var norm = NormalizePath(path);
+        var rev = $"rev{++_revCounter:D4}";
+        var hash = DropboxContentHasher.Compute(new System.IO.MemoryStream(content));
+        var item = new DropboxItem
+        {
+            Name = norm[(norm.LastIndexOf('/') + 1)..],
+            Path = norm,
+            Id = "id:" + norm,
+            IsFolder = false,
+            Length = (ulong)content.Length,
+            Rev = rev,
+            ContentHash = hash,
+            ClientModified = clientModified,
+            ServerModified = DateTime.UtcNow,
+        };
+        _items.RemoveAll(i => i.Path == norm);
+        _items.Add(item);
+        EnsureParents(norm);
+        FileBytes[norm] = content;
+        _revisionBytes[rev] = content;
+        if (!RevisionsByPath.TryGetValue(norm, out var list)) RevisionsByPath[norm] = list = new List<DropboxRevision>();
+        list.Insert(0, new DropboxRevision
+        {
+            Name = item.Name, Path = norm, Rev = rev, Length = item.Length, ContentHash = hash,
+            ClientModified = clientModified, ServerModified = item.ServerModified,
+        });
+        return item;
+    }
+
+    /// <summary>Marks a seeded file as deleted, keeping its revision history.</summary>
+    public void MarkDeleted(string path)
+    {
+        var norm = NormalizePath(path);
+        var item = _items.Single(i => i.Path == norm);
+        item.IsDeleted = true;
+        item.Rev = string.Empty;
+        item.ContentHash = string.Empty;
+    }
+
+    private void EnsureParents(string norm)
+    {
+        for (int i = norm.LastIndexOf('/'); i > 0; i = norm.LastIndexOf('/', i - 1))
+        {
+            var parent = norm[..i];
+            if (!_items.Any(x => x.Path == parent))
+                _items.Add(new DropboxItem { Name = parent[(parent.LastIndexOf('/') + 1)..], Path = parent, IsFolder = true });
+        }
+    }
+
+    public override Task<DropboxItem> UploadVersionAsync(string path, System.IO.Stream content, string expectedRev,
+        DateTime clientModifiedUtc, string? contentHash = null, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var norm = NormalizePath(path);
+        OnUploadVersion?.Invoke(norm);
+        if (UploadVersionFailsBeforeCommit != null) throw UploadVersionFailsBeforeCommit;
+        var current = _items.FirstOrDefault(i => i.Path == norm && !i.IsFolder && !i.IsDeleted);
+        if (current == null || current.Rev != expectedRev)
+            throw new InvalidOperationException($"path/conflict/file: current rev is {current?.Rev ?? "(none)"}, not {expectedRev}");
+        using var captured = new System.IO.MemoryStream();
+        content.CopyTo(captured);
+        var bytes = captured.ToArray();
+        if (!string.IsNullOrEmpty(contentHash)
+            && contentHash != DropboxContentHasher.Compute(new System.IO.MemoryStream(bytes)))
+            throw new InvalidOperationException("content_hash_mismatch");
+        VersionUploads.Add((norm, expectedRev, bytes));
+        var stored = SeedFile(norm, bytes, clientModifiedUtc);
+        if (UploadVersionFailsAfterCommit != null) throw UploadVersionFailsAfterCommit;
+        return Task.FromResult(stored);
+    }
+
+    public override Task<DropboxItem> RestoreAsync(string path, string rev, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (RestoreException != null) throw RestoreException;
+        var norm = NormalizePath(path);
+        Restores.Add((norm, rev));
+        if (!_revisionBytes.TryGetValue(rev, out var bytes))
+            throw new InvalidOperationException("invalid_revision: " + rev);
+        return Task.FromResult(SeedFile(norm, bytes));
     }
 }

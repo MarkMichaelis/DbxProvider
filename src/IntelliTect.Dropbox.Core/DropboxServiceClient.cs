@@ -308,7 +308,8 @@ namespace IntelliTect.Dropbox
             return await UploadSessionAsync(dbxPath, content, mode);
         }
 
-        private async Task<DropboxItem> UploadSessionAsync(string path, Stream content, WriteMode mode)
+        private async Task<DropboxItem> UploadSessionAsync(string path, Stream content, WriteMode mode,
+            DateTime? clientModified = null, bool mute = false, bool strictConflict = false)
         {
             int chunkSize = EffectiveChunkSize;
             var buffer = new byte[chunkSize];
@@ -329,7 +330,8 @@ namespace IntelliTect.Dropbox
                 {
                     using var lastChunk = new MemoryStream(buffer, 0, bytesRead);
                     var cursor = new UploadSessionCursor(session.SessionId, offset);
-                    var commit = new CommitInfo(path, mode);
+                    var commit = new CommitInfo(path, mode, autorename: false, clientModified: clientModified,
+                        mute: mute, strictConflict: strictConflict);
                     var result = await _client.Files.UploadSessionFinishAsync(cursor, commit, body: lastChunk);
                     return MapMetadataToItem(result);
                 }
@@ -344,8 +346,73 @@ namespace IntelliTect.Dropbox
             using var empty = new MemoryStream();
             var finalCursor = new UploadSessionCursor(session.SessionId, offset);
             var finalResult = await _client.Files.UploadSessionFinishAsync(
-                finalCursor, new CommitInfo(path, mode), body: empty);
+                finalCursor, new CommitInfo(path, mode, autorename: false, clientModified: clientModified,
+                    mute: mute, strictConflict: strictConflict), body: empty);
             return MapMetadataToItem(finalResult);
+        }
+
+        /// <summary>
+        /// Uploads <paramref name="content"/> as a new revision of an existing file,
+        /// but only while the file's current revision is still
+        /// <paramref name="expectedRev"/> (Dropbox <c>update</c> write mode with strict
+        /// conflict detection). If the file changed since it was read, Dropbox rejects
+        /// the write instead of overwriting it. The upload is muted (no desktop
+        /// notification) and carries <paramref name="clientModifiedUtc"/> so the new
+        /// revision keeps the local file's modified time. When
+        /// <paramref name="contentHash"/> is given on a single-request upload, Dropbox
+        /// verifies the received bytes against it. Callers should still compare the
+        /// returned <see cref="DropboxItem.ContentHash"/> with the local hash.
+        /// </summary>
+        public virtual Task<DropboxItem> UploadVersionAsync(string path, Stream content, string expectedRev,
+            DateTime clientModifiedUtc, string? contentHash = null, CancellationToken cancellationToken = default)
+        {
+            if (content == null) throw new ArgumentNullException(nameof(content));
+            if (string.IsNullOrEmpty(expectedRev)) throw new ArgumentException("A revision is required.", nameof(expectedRev));
+            return RetryAsync(_ =>
+            {
+                // A retried attempt must resend the whole file, not the remainder, and the SDK
+                // disposes each request body, so give it a view that leaves the caller's stream open.
+                if (content.CanSeek) content.Position = 0;
+                return UploadVersionCoreAsync(path, new NonClosingStream(content), expectedRev, clientModifiedUtc, contentHash);
+            }, cancellationToken);
+        }
+
+        private async Task<DropboxItem> UploadVersionCoreAsync(string path, Stream content, string expectedRev,
+            DateTime clientModifiedUtc, string? contentHash)
+        {
+            var dbxPath = NormalizePath(path);
+            var mode = new WriteMode.Update(expectedRev);
+            // Dropbox stores client_modified to whole seconds.
+            var utc = clientModifiedUtc.Kind == DateTimeKind.Local ? clientModifiedUtc.ToUniversalTime() : clientModifiedUtc;
+            var clientModified = new DateTime(utc.Ticks - (utc.Ticks % TimeSpan.TicksPerSecond), DateTimeKind.Utc);
+
+            if (content.CanSeek && content.Length <= EffectiveThreshold)
+            {
+                var metadata = await _client.Files.UploadAsync(dbxPath, mode, autorename: false,
+                    clientModified: clientModified, mute: true, propertyGroups: null, strictConflict: true,
+                    contentHash: string.IsNullOrEmpty(contentHash) ? null : contentHash, body: content);
+                return MapMetadataToItem(metadata);
+            }
+            return await UploadSessionAsync(dbxPath, content, mode, clientModified, mute: true, strictConflict: true);
+        }
+
+        /// <summary>
+        /// Reports whether <paramref name="ex"/> means "nothing exists at that path"
+        /// (a Dropbox <c>path/not_found</c> from get_metadata or list_revisions, or a
+        /// <see cref="DropboxPathNotFoundException"/> from an implementation not backed by the API). Any
+        /// other failure -- network, rate limit, permission -- returns false, so a
+        /// caller never mistakes an error for absence.
+        /// </summary>
+        public static bool IsPathNotFound(Exception? ex)
+        {
+            while (ex is AggregateException agg && agg.InnerExceptions.Count == 1) ex = agg.InnerExceptions[0];
+            return ex switch
+            {
+                ApiException<GetMetadataError> m => m.ErrorResponse.IsPath && m.ErrorResponse.AsPath.Value.IsNotFound,
+                ApiException<ListRevisionsError> r => r.ErrorResponse.IsPath && r.ErrorResponse.AsPath.Value.IsNotFound,
+                DropboxPathNotFoundException => true,
+                _ => false,
+            };
         }
 
         #endregion
@@ -560,7 +627,7 @@ namespace IntelliTect.Dropbox
             }).ToList();
         }
 
-        public Task<DropboxItem> RestoreAsync(string path, string rev, CancellationToken cancellationToken = default) =>
+        public virtual Task<DropboxItem> RestoreAsync(string path, string rev, CancellationToken cancellationToken = default) =>
             RetryAsync(_ => RestoreCoreAsync(path, rev), cancellationToken);
 
         private async Task<DropboxItem> RestoreCoreAsync(string path, string rev)
