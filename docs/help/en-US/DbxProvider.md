@@ -29,6 +29,9 @@ the cmdlets operate against the resulting `Dbx:` drive.
 ### [Add-DropboxTag](Add-DropboxTag.md)
 {{ Fill in the Description }}
 
+### [Compare-DropboxLocalCopy](Compare-DropboxLocalCopy.md)
+Checks every file in a local folder outside Dropbox against the account (current file, versions, and optionally any path) and writes a manifest; can store differing local copies as older versions.
+
 ### [Connect-Dropbox](Connect-Dropbox.md)
 {{ Fill in the Description }}
 
@@ -94,6 +97,9 @@ the cmdlets operate against the resulting `Dbx:` drive.
 
 ### [Remove-DropboxItemBatch](Remove-DropboxItemBatch.md)
 {{ Fill in the Description }}
+
+### [Remove-DropboxLocalCopy](Remove-DropboxLocalCopy.md)
+Deletes local files that a Compare-DropboxLocalCopy manifest shows Dropbox already has, re-checking each one first.
 
 ### [Remove-DropboxMember](Remove-DropboxMember.md)
 {{ Fill in the Description }}
