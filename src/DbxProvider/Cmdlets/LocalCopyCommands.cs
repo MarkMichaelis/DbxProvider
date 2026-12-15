@@ -152,7 +152,7 @@ namespace DbxProvider.Cmdlets
                         if (failure != null)
                         {
                             // Record the failure first: with -ErrorAction Stop, WriteError ends the run.
-                            LocalCopyManifest.Write(manifest, records);
+                            WriteManifestOrWarn(manifest, records);
                             WriteError(new ErrorRecord(new InvalidOperationException(failure), "AddVersionFailed",
                                 ErrorCategory.WriteError, record.DropboxPath));
                         }
@@ -166,7 +166,7 @@ namespace DbxProvider.Cmdlets
                 {
                     // Whatever stops the loop (Ctrl+C, -ErrorAction Stop, a failure), the manifest
                     // records every version that was added.
-                    LocalCopyManifest.Write(manifest, records);
+                    WriteManifestOrWarn(manifest, records);
                 }
             }
 
@@ -192,6 +192,26 @@ namespace DbxProvider.Cmdlets
                     Bytes = g.Sum(r => r.Length),
                     ManifestPath = manifest,
                 });
+
+        /// <summary>Rewrites the manifest after a version insert. A failure here (the file is
+        /// open in another program, say) becomes a warning, so it never hides the error that
+        /// is being reported.</summary>
+        private void WriteManifestOrWarn(string manifest, List<LocalCopyRecord> records)
+        {
+            try
+            {
+                LocalCopyManifest.Write(manifest, records);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                try
+                {
+                    WriteWarning($"Could not write the manifest '{manifest}': {ex.Message} It does not show the versions " +
+                                 "added in this run; run Compare-DropboxLocalCopy again to refresh it.");
+                }
+                catch (PipelineStoppedException) { /* stopping: nothing more can be written */ }
+            }
+        }
 
         private Dictionary<string, List<string>> BuildElsewhereIndex(IReadOnlyCollection<LocalCopyRecord> hashed)
         {
