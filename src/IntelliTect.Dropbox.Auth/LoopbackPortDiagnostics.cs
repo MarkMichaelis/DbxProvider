@@ -129,7 +129,7 @@ internal static class LoopbackPortDiagnostics
             return new HashSet<int>(
                 IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Select(e => e.Port));
         }
-        catch (NetworkInformationException)
+        catch (Exception ex) when (ex is NetworkInformationException || ex is PlatformNotSupportedException)
         {
             return new HashSet<int>();
         }
@@ -218,7 +218,10 @@ internal static class LoopbackPortDiagnostics
             }
             return output.Wait(1000) ? output.Result : null;
         }
-        catch (Exception ex) when (ex is Win32Exception || ex is InvalidOperationException || ex is IOException)
+        // AggregateException: a faulted stream read surfaces through Wait/Result.
+        // Reading the ranges is best-effort; it must never replace the bind error.
+        catch (Exception ex) when (ex is Win32Exception || ex is InvalidOperationException
+                                   || ex is IOException || ex is AggregateException)
         {
             return null;
         }
