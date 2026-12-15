@@ -31,7 +31,7 @@ Just before each delete, the cmdlet checks the file again and keeps it if any ch
 
 The cmdlet also refuses to run when:
 
-- every hashed file in the manifest matched and none would be kept (a sign that a folder was compared with itself);
+- every checked file in the manifest matched and none would be kept (a sign that a folder was compared with itself). Files that were skipped or had errors do not count. This also happens after `-AddDifferingAsVersion` turned every differing file into a match and nothing else was kept; in that case check the manifest and remove the files by hand;
 - a local folder in the manifest is now a junction or symlink, or is inside (or contains) the Dropbox sync folder.
 
 Each file produces one result with an Action of Deleted, WouldDelete (under `-WhatIf` or a declined prompt) or Kept, and a Reason. Every deletion is appended to `<ManifestPath>.deleted.log`. Files are deleted permanently, not moved to the Recycle Bin, so that the space is freed.

@@ -16,23 +16,37 @@ namespace DbxProvider.Services.LocalCopy
     /// </summary>
     public static class SyncRootGuard
     {
-        /// <summary>Location of the Dropbox client's <c>info.json</c>. Tests point it at a temp file.</summary>
-        internal static string InfoJsonPath { get; set; } = DefaultInfoJsonPath();
+        /// <summary>Where the Dropbox client may keep <c>info.json</c>: under
+        /// %LOCALAPPDATA% and under %APPDATA%. Tests point it at temp files.</summary>
+        internal static IReadOnlyList<string> InfoJsonPaths { get; set; } = DefaultInfoJsonPaths();
 
-        private static string DefaultInfoJsonPath()
+        private static IReadOnlyList<string> DefaultInfoJsonPaths() => new[]
         {
-            var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            return Path.Combine(local, "Dropbox", "info.json");
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Dropbox", "info.json"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Dropbox", "info.json"),
+        };
+
+        /// <summary>Returns the sync folders (personal and business) listed in every
+        /// <c>info.json</c> that exists, without duplicates; an empty list when none can be read.</summary>
+        public static IReadOnlyList<string> GetSyncRoots()
+        {
+            var roots = new List<string>();
+            foreach (var file in InfoJsonPaths)
+            {
+                foreach (var root in ReadSyncRoots(file))
+                {
+                    if (!roots.Contains(root, StringComparer.OrdinalIgnoreCase)) roots.Add(root);
+                }
+            }
+            return roots;
         }
 
-        /// <summary>Returns the sync folders listed in <c>info.json</c> (personal and
-        /// business), or an empty list when the file is missing or unreadable.</summary>
-        public static IReadOnlyList<string> GetSyncRoots()
+        private static IEnumerable<string> ReadSyncRoots(string infoJson)
         {
             try
             {
-                if (!File.Exists(InfoJsonPath)) return Array.Empty<string>();
-                using var doc = JsonDocument.Parse(File.ReadAllText(InfoJsonPath));
+                if (!File.Exists(infoJson)) return Array.Empty<string>();
+                using var doc = JsonDocument.Parse(File.ReadAllText(infoJson));
                 var roots = new List<string>();
                 foreach (var account in doc.RootElement.EnumerateObject())
                 {

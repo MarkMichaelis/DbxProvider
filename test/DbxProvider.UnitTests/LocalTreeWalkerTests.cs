@@ -114,6 +114,32 @@ public sealed class LocalTreeWalkerTests : IDisposable
     }
 
     [Fact]
+    public void RootReachedThroughAJunctionHigherUp_IsRefused()
+    {
+        // C:\link\sub, where C:\link is a junction: "sub" is a plain folder, but it really
+        // lives somewhere else -- possibly inside the Dropbox sync folder.
+        Directory.CreateDirectory(Path.Combine(_outside, "sub"));
+        var link = Path.Combine(_base, "link");
+        Junction(link, _outside);
+        try
+        {
+            var ex = Assert.Throws<InvalidOperationException>(() => LocalTreeWalker.ValidateRoot(Path.Combine(link, "sub")));
+            Assert.Contains(link, ex.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("junction or symlink", ex.Message);
+        }
+        finally
+        {
+            Directory.Delete(link); // the junction only
+        }
+    }
+
+    [Fact]
+    public void RootWithoutLinksOnItsPath_IsAccepted()
+    {
+        Assert.Equal(Path.GetFullPath(_root), LocalTreeWalker.ValidateRoot(_root));
+    }
+
+    [Fact]
     public void EmptyFile_IsSkippedAsEmpty()
     {
         File.WriteAllBytes(Path.Combine(_root, "zero.bin"), Array.Empty<byte>());

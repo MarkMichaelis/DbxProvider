@@ -14,7 +14,7 @@ public sealed class SyncRootGuardTests : IDisposable
 {
     private readonly string _base = Path.Combine(Path.GetTempPath(), "DbxGuard-" + Guid.NewGuid().ToString("N"));
     private readonly string _sync;
-    private readonly string _previousInfoJson;
+    private readonly IReadOnlyList<string> _previousInfoJson;
 
     public SyncRootGuardTests()
     {
@@ -24,16 +24,31 @@ public sealed class SyncRootGuardTests : IDisposable
         var info = Path.Combine(_base, "info.json");
         File.WriteAllText(info,
             "{\"personal\": {\"path\": " + System.Text.Json.JsonSerializer.Serialize(_sync) + ", \"is_team\": false}}");
-        _previousInfoJson = SyncRootGuard.InfoJsonPath;
-        SyncRootGuard.InfoJsonPath = info;
+        _previousInfoJson = SyncRootGuard.InfoJsonPaths;
+        SyncRootGuard.InfoJsonPaths = new[] { Path.Combine(_base, "missing", "info.json"), info };
     }
 
     public void Dispose()
     {
-        SyncRootGuard.InfoJsonPath = _previousInfoJson;
+        SyncRootGuard.InfoJsonPaths = _previousInfoJson;
         var link = Path.Combine(_base, "alias");
         if (Directory.Exists(link)) Directory.Delete(link); // removes the junction only
         try { Directory.Delete(_base, recursive: true); } catch { }
+    }
+
+    [Fact]
+    public void ReadsEveryInfoJsonLocation_AndSkipsMissingOnes()
+    {
+        // The Dropbox client writes info.json under %LOCALAPPDATA% or %APPDATA%; both are read.
+        var business = Path.Combine(_base, "Dropbox (Work)");
+        Directory.CreateDirectory(business);
+        var second = Path.Combine(_base, "info2.json");
+        File.WriteAllText(second,
+            "{\"business\": {\"path\": " + System.Text.Json.JsonSerializer.Serialize(business) + "}}");
+        SyncRootGuard.InfoJsonPaths = new[] { SyncRootGuard.InfoJsonPaths[1], Path.Combine(_base, "nope.json"), second };
+
+        Assert.Equal(new[] { _sync, business }, SyncRootGuard.GetSyncRoots());
+        Assert.Throws<InvalidOperationException>(() => SyncRootGuard.EnsureOutsideSyncRoots(business));
     }
 
     [Fact]

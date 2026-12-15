@@ -56,8 +56,10 @@ namespace DbxProvider.Services.LocalCopy
             (attributes & (RecallOnDataAccess | RecallOnOpen | FileAttributes.Offline)) != 0;
 
         /// <summary>
-        /// Throws unless <paramref name="root"/> is an existing folder that is not itself
-        /// a reparse point. Returns its full path.
+        /// Throws unless <paramref name="root"/> is an existing folder that is not a
+        /// reparse point and is not reached through one: no folder above it may be a
+        /// junction or symlink either, because then the folder really lives somewhere
+        /// else (possibly inside the Dropbox sync folder). Returns its full path.
         /// </summary>
         public static string ValidateRoot(string root)
         {
@@ -68,6 +70,13 @@ namespace DbxProvider.Services.LocalCopy
             if (info.Attributes.HasFlag(FileAttributes.ReparsePoint))
                 throw new InvalidOperationException(
                     $"'{full}' is a reparse point (junction or symlink). Refusing to walk it: pass the real folder instead.");
+            for (var parent = info.Parent; parent != null; parent = parent.Parent)
+            {
+                if (parent.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                    throw new InvalidOperationException(
+                        $"'{full}' is reached through the junction or symlink '{parent.FullName}'. " +
+                        "Refusing to walk it: pass the real folder instead.");
+            }
             return full.TrimEnd(Path.DirectorySeparatorChar);
         }
 

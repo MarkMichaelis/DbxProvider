@@ -27,9 +27,10 @@ namespace DbxProvider.Cmdlets
         private const int ApiParallelism = 8;
         private const int ProgressId = 2100;
 
-        /// <summary>The local folder to check. Must be outside the Dropbox sync folder.</summary>
-        [Parameter(Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true)]
-        [Alias("FullName", "LiteralPath")]
+        /// <summary>The local folder to check. Must be outside the Dropbox sync folder. One folder per
+        /// run (no pipeline input), because each run writes one manifest.</summary>
+        [Parameter(Mandatory = true, Position = 0)]
+        [Alias("LiteralPath")]
         public string Path { get; set; } = string.Empty;
 
         /// <summary>The Dropbox folder that corresponds to <see cref="Path"/>. Defaults to the account root.</summary>
@@ -59,7 +60,11 @@ namespace DbxProvider.Cmdlets
             var syncFinals = syncRoots.Where(Directory.Exists).Select(LocalFileIdentity.GetFinalPathOf).ToList();
 
             var manifest = SessionState.Path.GetUnresolvedProviderPathFromPSPath(ManifestPath);
-            if (LocalFileIdentity.IsSameOrUnder(manifest, root) || syncRoots.Any(s => LocalFileIdentity.IsSameOrUnder(manifest, s)))
+            var manifestDir = System.IO.Path.GetDirectoryName(manifest) ?? manifest;
+            var manifestDirFinal = Directory.Exists(manifestDir) ? LocalFileIdentity.GetFinalPathOf(manifestDir) : manifestDir;
+            if (LocalFileIdentity.IsSameOrUnder(manifest, root) || syncRoots.Any(s => LocalFileIdentity.IsSameOrUnder(manifest, s))
+                || LocalFileIdentity.IsSameOrUnder(manifestDirFinal, rootFinal)
+                || syncFinals.Any(s => LocalFileIdentity.IsSameOrUnder(manifestDirFinal, s)))
                 ThrowTerminatingError(new ErrorRecord(
                     new ArgumentException("Write the manifest outside the scanned folder and outside the Dropbox sync folder."),
                     "ManifestInsideScannedFolder", ErrorCategory.InvalidArgument, manifest));
@@ -136,35 +141,42 @@ namespace DbxProvider.Cmdlets
             // 6. Optionally keep differing local content as an older version.
             if (AddDifferingAsVersion.IsPresent)
             {
-                foreach (var record in hashed.Where(r => r.Status == LocalCopyStatus.Differs).ToList())
+                try
                 {
-                    if (!ShouldProcess(record.DropboxPath,
-                            $"Add the local copy '{record.LocalPath}' as an older Dropbox version, keeping the current content on top"))
-                        continue;
-                    var failure = Run(ct => LocalCopyOperations.InsertVersionAsync(service, record, ct));
-                    if (failure != null)
+                    foreach (var record in hashed.Where(r => r.Status == LocalCopyStatus.Differs).ToList())
                     {
-                        // Record the failure first: with -ErrorAction Stop, WriteError ends the run.
-                        LocalCopyManifest.Write(manifest, records);
-                        WriteError(new ErrorRecord(new InvalidOperationException(failure), "AddVersionFailed",
-                            ErrorCategory.WriteError, record.DropboxPath));
-                    }
-                    else
-                    {
-                        WriteVerbose($"Added version {record.MatchedRev} to {record.DropboxPath}.");
+                        if (!ShouldProcess(record.DropboxPath,
+                                $"Add the local copy '{record.LocalPath}' as an older Dropbox version, keeping the current content on top"))
+                            continue;
+                        var failure = Run(ct => LocalCopyOperations.InsertVersionAsync(service, record, ct));
+                        if (failure != null)
+                        {
+                            // Record the failure first: with -ErrorAction Stop, WriteError ends the run.
+                            LocalCopyManifest.Write(manifest, records);
+                            WriteError(new ErrorRecord(new InvalidOperationException(failure), "AddVersionFailed",
+                                ErrorCategory.WriteError, record.DropboxPath));
+                        }
+                        else
+                        {
+                            WriteVerbose($"Added version {record.MatchedRev} to {record.DropboxPath}.");
+                        }
                     }
                 }
-                LocalCopyManifest.Write(manifest, records);
+                finally
+                {
+                    // Whatever stops the loop (Ctrl+C, -ErrorAction Stop, a failure), the manifest
+                    // records every version that was added.
+                    LocalCopyManifest.Write(manifest, records);
+                }
             }
 
             // 7. Summary.
 
             foreach (var row in Summarize(records, manifest)) WriteObject(row);
 
-            var hashedRows = records.Where(r => r.WasHashed).ToList();
-            if (hashedRows.Count > 0 && hashedRows.All(r => r.IsMatched))
+            if (LocalCopyRecord.EveryVerdictIsAMatch(records, out var verdicts))
                 WriteWarning(
-                    $"RED FLAG: all {hashedRows.Count} hashed files matched Dropbox and nothing would be kept. That is " +
+                    $"RED FLAG: all {verdicts} checked files matched Dropbox and nothing would be kept. That is " +
                     "how a folder looks when it is compared with itself. Check the manifest before removing anything; " +
                     "Remove-DropboxLocalCopy refuses this manifest.");
         }
@@ -277,11 +289,11 @@ namespace DbxProvider.Cmdlets
             var manifest = SessionState.Path.GetUnresolvedProviderPathFromPSPath(ManifestPath);
             var records = LocalCopyManifest.Read(manifest);
 
-            var hashed = records.Where(r => r.WasHashed).ToList();
-            if (hashed.Count > 0 && hashed.All(r => r.IsMatched))
+            if (LocalCopyRecord.EveryVerdictIsAMatch(records, out var verdicts))
                 ThrowTerminatingError(new ErrorRecord(
                     new InvalidOperationException(
-                        $"Refusing: all {hashed.Count} hashed files in the manifest matched Dropbox and none would be kept. " +
+                        $"Refusing: all {verdicts} checked files in the manifest matched Dropbox and none would be kept " +
+                        "(files that were skipped or had errors do not count). " +
                         "That is how a folder looks when it is compared with itself (for example through a junction). " +
                         "Inspect the manifest, then remove the files by hand if it is really correct."),
                     "EveryFileMatched", ErrorCategory.InvalidData, manifest));
@@ -339,20 +351,41 @@ namespace DbxProvider.Cmdlets
                 }
                 else if (ShouldProcess(record.LocalPath, $"Delete local file (Dropbox has it: {evidence})"))
                 {
-                    try
-                    {
-                        var info = new FileInfo(record.LocalPath);
-                        if (info.IsReadOnly) info.IsReadOnly = false;
-                        info.Delete();
-                        File.AppendAllText(log,
-                            $"{DateTime.UtcNow:o}\t{record.LocalPath}\t{record.Length}\t{record.ContentHash}\t{record.Status}\t{evidence}{Environment.NewLine}");
-                        result.Action = "Deleted";
-                        result.Reason = evidence!;
-                    }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    // Check the file again right before the delete: a confirmation prompt can wait
+                    // a long time, and the file (or a folder above it) may have changed meanwhile.
+                    var changed = LocalCopyOperations.VerifyLocalUnchanged(record, rootFinal!);
+                    if (changed != null)
                     {
                         result.Action = "Kept";
-                        result.Reason = "Delete failed: " + ex.Message;
+                        result.Reason = changed;
+                    }
+                    else
+                    {
+                        try
+                        {
+                            var info = new FileInfo(record.LocalPath);
+                            if (info.IsReadOnly) info.IsReadOnly = false;
+                            info.Delete();
+                            result.Action = "Deleted";
+                            result.Reason = evidence!;
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        {
+                            result.Action = "Kept";
+                            result.Reason = "Delete failed: " + ex.Message;
+                        }
+                        if (result.Action == "Deleted")
+                        {
+                            try
+                            {
+                                File.AppendAllText(log,
+                                    $"{DateTime.UtcNow:o}\t{record.LocalPath}\t{record.Length}\t{record.ContentHash}\t{record.Status}\t{evidence}{Environment.NewLine}");
+                            }
+                            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                            {
+                                WriteWarning($"Deleted '{record.LocalPath}', but could not write the deletion log '{log}': {ex.Message}");
+                            }
+                        }
                     }
                 }
                 else

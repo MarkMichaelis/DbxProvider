@@ -401,9 +401,10 @@ namespace IntelliTect.Dropbox
             if (string.IsNullOrEmpty(expectedRev)) throw new ArgumentException("A revision is required.", nameof(expectedRev));
             return RetryAsync(_ =>
             {
-                // A retried attempt must resend the whole file, not the remainder.
+                // A retried attempt must resend the whole file, not the remainder, and the SDK
+                // disposes each request body, so give it a view that leaves the caller's stream open.
                 if (content.CanSeek) content.Position = 0;
-                return UploadVersionCoreAsync(path, content, expectedRev, clientModifiedUtc, contentHash);
+                return UploadVersionCoreAsync(path, new NonClosingStream(content), expectedRev, clientModifiedUtc, contentHash);
             }, cancellationToken);
         }
 
@@ -429,7 +430,7 @@ namespace IntelliTect.Dropbox
         /// <summary>
         /// Reports whether <paramref name="ex"/> means "nothing exists at that path"
         /// (a Dropbox <c>path/not_found</c> from get_metadata or list_revisions, or a
-        /// <see cref="FileNotFoundException"/> from an in-memory implementation). Any
+        /// <see cref="DropboxPathNotFoundException"/> from an implementation not backed by the API). Any
         /// other failure -- network, rate limit, permission -- returns false, so a
         /// caller never mistakes an error for absence.
         /// </summary>
@@ -440,7 +441,7 @@ namespace IntelliTect.Dropbox
             {
                 ApiException<GetMetadataError> m => m.ErrorResponse.IsPath && m.ErrorResponse.AsPath.Value.IsNotFound,
                 ApiException<ListRevisionsError> r => r.ErrorResponse.IsPath && r.ErrorResponse.AsPath.Value.IsNotFound,
-                FileNotFoundException => true,
+                DropboxPathNotFoundException => true,
                 _ => false,
             };
         }
