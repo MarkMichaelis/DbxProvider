@@ -329,11 +329,8 @@ $ExecutionContext.SessionState.Drive.New($dbx, 'global') | Out-Null
     public void AddDifferingAsVersion_WhenDropboxFileChangedSinceTheCheck_WritesNothing()
     {
         var fake = SeedStandardTree();
-        // Another device edits the file between the check and the upload: simulate by
-        // making every version upload see a different current rev.
-        fake.MetadataFailures.Clear();
-        var run = Run(fake,
-            "Compare-DropboxLocalCopy -Path $root -DropboxRoot '/Old' -ManifestPath $manifest | Out-Null");
+        Run(fake, "Compare-DropboxLocalCopy -Path $root -DropboxRoot '/Old' -ManifestPath $manifest | Out-Null");
+        // Another device edits the file between the check and the upload.
         fake.SeedFile("/Old/changed.txt", Encoding.UTF8.GetBytes("edited on another device"));
 
         var records = LocalCopyManifest.Read(_manifest);
