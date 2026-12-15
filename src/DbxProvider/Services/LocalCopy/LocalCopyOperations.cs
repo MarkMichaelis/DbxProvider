@@ -292,7 +292,7 @@ namespace DbxProvider.Services.LocalCopy
                 var now = await TryGetMetadataAsync(service, path, includeDeleted: false, none).ConfigureAwait(false);
                 bool live = now != null && !now.IsFolder && !now.IsDeleted;
                 if (live && now!.Rev == expectedRev)
-                    return (null, "Version not added; Dropbox unchanged: " + uploadError.Message);
+                    return (null, "Version not added; Dropbox unchanged when re-checked: " + uploadError.Message);
                 if (live && LocalCopyClassifier.SameHash(now!.ContentHash, record.ContentHash))
                     return (now, null); // the write landed although the call failed
 
