@@ -59,6 +59,15 @@ namespace DbxProvider.Cmdlets
         [ValidateRange(1, 65535)]
         public int RedirectPort { get; set; } = DefaultRedirectPort;
 
+        /// <summary>
+        /// Sign in by pasting the code Dropbox shows, instead of listening on
+        /// <see cref="RedirectPort"/> for the browser's return. Needs no redirect URI
+        /// on the app. Used automatically in an SSH session unless -RedirectPort is
+        /// given, and as a fallback when the redirect port can't be used.
+        /// </summary>
+        [Parameter(ParameterSetName = OAuthSet)]
+        public SwitchParameter PasteCode { get; set; }
+
         /// <summary>If specified, do not persist credentials/refresh token after a successful connect.</summary>
         [Parameter(ParameterSetName = OAuthSet)]
         public SwitchParameter NoSave { get; set; }
@@ -267,11 +276,33 @@ namespace DbxProvider.Cmdlets
 
         private (string AccessToken, string? RefreshToken) RunOAuthFlow(string appKey, string? appSecret, int port)
         {
-            WriteRegistrationHelp(port);
+            var usePasteCode = ShouldUsePasteCode(
+                PasteCode.IsPresent,
+                MyInvocation.BoundParameters.ContainsKey(nameof(RedirectPort)),
+                Environment.GetEnvironmentVariable);
+            var interactive = IsInteractiveHost();
+
+            WriteRegistrationHelp(port, includeRedirectUri: !usePasteCode);
+
+            if (usePasteCode && !interactive)
+            {
+                throw new InvalidOperationException(
+                    "Signing in by pasting a code needs an interactive window to paste it into. " +
+                    "Run Connect-Dropbox in an interactive PowerShell window.");
+            }
+            if (usePasteCode && !PasteCode.IsPresent)
+            {
+                Host.UI.WriteLine(
+                    "This is an SSH session, so the browser's return to localhost can't reach this computer. " +
+                    "Signing in by pasting a code instead. (To use an ssh -L port forward, pass -RedirectPort.)");
+            }
 
             // Cancel the loopback flow when the pipeline stops (Ctrl+C) or the
             // user presses Esc, preserving the prior cancellation behaviour.
             // Linking to _stopCts means StopProcessing() (Ctrl+C) also fires here.
+            // The key gate stops the Esc monitor while the paste-code prompt is
+            // open, so it can't swallow the characters being pasted.
+            var keyGate = new ConsoleKeyGate();
             using var cts = _stopCts != null
                 ? System.Threading.CancellationTokenSource.CreateLinkedTokenSource(_stopCts.Token)
                 : new System.Threading.CancellationTokenSource();
@@ -279,7 +310,7 @@ namespace DbxProvider.Cmdlets
             {
                 while (!cts.IsCancellationRequested)
                 {
-                    if (Stopping || TryConsumeEscape())
+                    if (Stopping || keyGate.TryWhileOpen(TryConsumeEscape))
                     {
                         cts.Cancel();
                         break;
@@ -290,8 +321,15 @@ namespace DbxProvider.Cmdlets
 
             try
             {
-                var flow = new LoopbackOAuthFlow(new CmdletConsole(Host.UI));
-                var cred = flow.RunAsync(appKey, appSecret, port, cts.Token)
+                var flow = new LoopbackOAuthFlow(new GatedConsole(new CmdletConsole(Host.UI), keyGate))
+                {
+                    // Falling back to the paste sign-in only helps when there is
+                    // someone at the keyboard to paste the code.
+                    PasteCodeFallback = interactive,
+                };
+                var cred = (usePasteCode
+                        ? flow.RunPasteCodeAsync(appKey, appSecret, cts.Token)
+                        : flow.RunAsync(appKey, appSecret, port, cts.Token))
                     .GetAwaiter().GetResult();
                 return (cred.AccessToken ?? string.Empty, cred.RefreshToken);
             }
@@ -301,6 +339,20 @@ namespace DbxProvider.Cmdlets
                 try { monitor.Wait(TimeSpan.FromSeconds(1)); } catch { /* best-effort */ }
             }
         }
+
+        /// <summary>
+        /// Whether to sign in by pasting a code rather than through the browser's
+        /// return to localhost: when asked with -PasteCode, or in an SSH session
+        /// (where that return can't reach this machine) unless -RedirectPort was
+        /// given, which signals an <c>ssh -L</c> port forward.
+        /// </summary>
+        internal static bool ShouldUsePasteCode(
+            bool pasteCodeSwitch, bool redirectPortGiven, Func<string, string?> getEnvironmentVariable)
+            => pasteCodeSwitch || (!redirectPortGiven && IsSshSession(getEnvironmentVariable));
+
+        private static bool IsSshSession(Func<string, string?> getEnvironmentVariable)
+            => !string.IsNullOrEmpty(getEnvironmentVariable("SSH_CONNECTION"))
+               || !string.IsNullOrEmpty(getEnvironmentVariable("SSH_CLIENT"));
 
         private static bool TryConsumeEscape()
         {
@@ -321,13 +373,14 @@ namespace DbxProvider.Cmdlets
             return false;
         }
 
-        private void WriteRegistrationHelp(int port)
+        private void WriteRegistrationHelp(int port, bool includeRedirectUri = true)
         {
             var redirectUri = $"http://localhost:{port}/";
             Host.UI.WriteLine("--- Dropbox app registration ---");
             Host.UI.WriteLine($"App console:    {TerminalHyperlink.Format("https://www.dropbox.com/developers/apps")}");
             Host.UI.WriteLine($"Create app:     {TerminalHyperlink.Format("https://www.dropbox.com/developers/apps/create")}");
-            Host.UI.WriteLine($"Redirect URI:   {redirectUri}   (add under Settings -> OAuth 2 -> Redirect URIs)");
+            if (includeRedirectUri)
+                Host.UI.WriteLine($"Redirect URI:   {redirectUri}   (add under Settings -> OAuth 2 -> Redirect URIs)");
             Host.UI.WriteLine("Scopes:         files.metadata.read, files.metadata.write,");
             Host.UI.WriteLine("                files.content.read,  files.content.write,");
             Host.UI.WriteLine("                sharing.read,        sharing.write,");

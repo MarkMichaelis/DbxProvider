@@ -16,7 +16,7 @@ Authenticates to Dropbox and creates a PSDrive for the account.
 ### OAuth (Default)
 ```
 Connect-Dropbox [-AppKey <String>] [-AppSecret <String>] [-RefreshToken <String>] [-Account <String>]
- [-RedirectPort <Int32>] [-NoSave] [-DriveName <String>] [-ProgressAction <ActionPreference>]
+ [-RedirectPort <Int32>] [-PasteCode] [-NoSave] [-DriveName <String>] [-ProgressAction <ActionPreference>]
  [<CommonParameters>]
 ```
 
@@ -49,6 +49,18 @@ Three usage modes are supported:
   redirect URI and scopes and reads the App key back. On Firefox/Safari
   or whenever the auto-flow fails, it falls back to printing the values
   to paste manually.
+
+The browser sign-in listens on `http://localhost:<RedirectPort>/` for
+Dropbox's reply. If that port can't be used, `Connect-Dropbox` says why
+-- Windows reserved it (Hyper-V, WSL and Docker reserve blocks of ports),
+another program is listening on it, or another sign-in is already
+waiting on it -- suggests a port that is free now, and then signs in by
+pasting a code instead: Dropbox shows the code on its own page and you
+paste it at the prompt. The paste sign-in needs no redirect URI on the
+app, so existing app keys keep working. Use `-PasteCode` to choose it up
+front. It is chosen automatically in an SSH session, where the browser's
+return to `localhost` can't reach the remote computer, unless you pass
+`-RedirectPort` (for example with an `ssh -L` port forward).
 
 Unless `-NoSave` is specified, the AppKey / AppSecret / RefreshToken
 are persisted via the platform's credential store
@@ -88,6 +100,13 @@ PS> Connect-Dropbox -AppKey $key -DriveName Work -RedirectPort 53000
 ```
 
 Connects a second account under a separate drive name and uses a non-default redirect port (which must be registered in the Dropbox App Console).
+
+### Example 5
+```powershell
+PS> Connect-Dropbox -AppKey $key -PasteCode
+```
+
+Signs in without listening on a local port: sign in to Dropbox in the browser, click Allow, then paste the code Dropbox shows. Useful over SSH, or when the redirect port is reserved on this computer.
 
 ## PARAMETERS
 
@@ -188,6 +207,22 @@ Accept pipeline input: False
 Accept wildcard characters: False
 ```
 
+### -PasteCode
+
+Sign in by pasting the code Dropbox shows, instead of listening on `-RedirectPort` for the browser's return. Needs no redirect URI registered on the app. Chosen automatically in an SSH session unless `-RedirectPort` is given, and used as a fallback when the redirect port can't be used. Needs an interactive window to paste the code into.
+
+```yaml
+Type: SwitchParameter
+Parameter Sets: OAuth
+Aliases:
+
+Required: False
+Position: Named
+Default value: None
+Accept pipeline input: False
+Accept wildcard characters: False
+```
+
 ### -ProgressAction
 
 Standard PowerShell common parameter that controls how progress records
@@ -207,7 +242,7 @@ Accept wildcard characters: False
 
 ### -RedirectPort
 
-Local TCP port the OAuth callback listener binds to. Must match a redirect URI registered in the Dropbox App Console (e.g. ``http://localhost:52475/``). Defaults to 52475.
+Local TCP port the OAuth callback listener binds to. Must match a redirect URI registered in the Dropbox App Console (e.g. ``http://localhost:52475/``). Defaults to 52475. If the port can't be used, the cmdlet explains why, suggests a free port, and falls back to the paste-the-code sign-in (see `-PasteCode`).
 
 ```yaml
 Type: Int32

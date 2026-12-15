@@ -18,10 +18,36 @@ public class LoopbackOAuthFlowTests
 {
     private sealed class RecordingConsole : IConsole
     {
+        private readonly Func<string, string> _answer;
+
+        public RecordingConsole(Func<string, string>? answer = null)
+            => _answer = answer ?? (_ => string.Empty);
+
         public System.Collections.Generic.List<string> Lines { get; } = new();
+        public System.Collections.Generic.List<string> Prompts { get; } = new();
         public void Info(string message) => Lines.Add(message);
-        public string Prompt(string message) => string.Empty;
+
+        public string Prompt(string message)
+        {
+            Prompts.Add(message);
+            return _answer(message);
+        }
     }
+
+    private const string BindExplanation =
+        "Can't listen for Dropbox's sign-in reply on port 52475: Windows has reserved ports 52345-52944 on this computer.";
+
+    private static LoopbackBindException ReservedPortFailure() => new(
+        52475,
+        new BindFailureReport(PortBindFailureCause.ReservedByWindows, BindExplanation, null),
+        new HttpListenerException(32));
+
+    private static Task<OAuthCallback> PortCannotBeBound(Uri authorizeUri, string redirectUri, string state, CancellationToken ct)
+        => throw ReservedPortFailure();
+
+    private static Task<DropboxCredential> NeverExchange(
+        string code, string appKey, string? appSecret, string? redirectUri, string verifier, CancellationToken ct)
+        => throw new Xunit.Sdk.XunitException("The code must not be exchanged.");
 
     [Fact]
     public async Task RunAsync_HappyPath_ReturnsCredentialFromExchange()
@@ -146,6 +172,178 @@ public class LoopbackOAuthFlowTests
         Assert.True(ReferenceEquals(winner, runTask),
             "RunAsync did not unblock within 3s after cancellation (it hung).");
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => runTask);
+    }
+
+    [Fact]
+    public async Task RunAsync_WhenPortCannotBeBound_ExplainsWhyAndSignsInWithAPastedCode()
+    {
+        string? exchangedCode = null;
+        string? exchangedRedirect = "not-called";
+        var console = new RecordingConsole(_ => "  pasted-code-123 \r\n");
+        var flow = new LoopbackOAuthFlow(
+            console,
+            listen: PortCannotBeBound,
+            exchange: (code, appKey, appSecret, redirectUri, verifier, ct) =>
+            {
+                exchangedCode = code;
+                exchangedRedirect = redirectUri;
+                return Task.FromResult(new DropboxCredential(appKey, appSecret, "refresh-xyz", "access-abc"));
+            },
+            openBrowser: _ => { });
+
+        var cred = await flow.RunAsync("my-app-key", "my-secret", 52475, CancellationToken.None);
+
+        Assert.Contains(BindExplanation, console.Lines);
+        Assert.Single(console.Prompts);
+        Assert.Equal("pasted-code-123", exchangedCode);
+        Assert.Null(exchangedRedirect);
+        Assert.Equal("refresh-xyz", cred.RefreshToken);
+        Assert.Equal("access-abc", cred.AccessToken);
+    }
+
+    [Fact]
+    public async Task RunAsync_PasteFallback_OpensAnAuthorizeUriWithoutARedirectButWithPkceAndOfflineAccess()
+    {
+        var opened = new System.Collections.Generic.List<Uri>();
+        string? exchangedVerifier = null;
+        var flow = new LoopbackOAuthFlow(
+            new RecordingConsole(_ => "code"),
+            listen: PortCannotBeBound,
+            exchange: (code, appKey, appSecret, redirectUri, verifier, ct) =>
+            {
+                exchangedVerifier = verifier;
+                return Task.FromResult(new DropboxCredential(appKey, appSecret, "r", null));
+            },
+            openBrowser: opened.Add);
+
+        await flow.RunAsync("the-key", null, 52475, CancellationToken.None);
+
+        var uri = Assert.Single(opened).ToString();
+        Assert.DoesNotContain("redirect_uri", uri);
+        Assert.DoesNotContain("state=", uri);
+        Assert.Contains("client_id=the-key", uri);
+        Assert.Contains("response_type=code", uri);
+        Assert.Contains("code_challenge_method=S256", uri);
+        Assert.Contains("token_access_type=offline", uri);
+
+        // The verifier sent with the code must be the one the challenge was made from.
+        Assert.NotNull(exchangedVerifier);
+        Assert.Contains($"code_challenge={LoopbackOAuthFlow.ComputeS256Challenge(exchangedVerifier!)}&", uri);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task RunAsync_WhenPortCannotBeBoundAndNoCodeIsEntered_FailsWithTheExplanation(string answer)
+    {
+        var flow = new LoopbackOAuthFlow(
+            new RecordingConsole(_ => answer),
+            listen: PortCannotBeBound,
+            exchange: NeverExchange,
+            openBrowser: _ => { });
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => flow.RunAsync("k", null, 52475, CancellationToken.None));
+
+        Assert.Contains(BindExplanation, ex.Message);
+        Assert.Contains("No code was entered", ex.Message);
+    }
+
+    [Fact]
+    public async Task RunAsync_WhenPortCannotBeBoundAndTheHostCannotPrompt_FailsWithTheExplanation()
+    {
+        var flow = new LoopbackOAuthFlow(
+            new RecordingConsole(_ => throw new InvalidOperationException("PowerShell is in NonInteractive mode.")),
+            listen: PortCannotBeBound,
+            exchange: NeverExchange,
+            openBrowser: _ => { });
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => flow.RunAsync("k", null, 52475, CancellationToken.None));
+
+        Assert.Contains(BindExplanation, ex.Message);
+        Assert.Contains("NonInteractive", ex.Message);
+    }
+
+    [Fact]
+    public async Task RunAsync_WhenPasteFallbackIsOff_FailsWithTheExplanationWithoutOpeningABrowserOrPrompting()
+    {
+        var opened = new System.Collections.Generic.List<Uri>();
+        var console = new RecordingConsole(_ => "code");
+        var flow = new LoopbackOAuthFlow(console, listen: PortCannotBeBound, exchange: NeverExchange, openBrowser: opened.Add)
+        {
+            PasteCodeFallback = false,
+        };
+
+        var ex = await Assert.ThrowsAnyAsync<InvalidOperationException>(
+            () => flow.RunAsync("k", null, 52475, CancellationToken.None));
+
+        Assert.Contains(BindExplanation, ex.Message);
+        Assert.Empty(opened);
+        Assert.Empty(console.Prompts);
+    }
+
+    [Fact]
+    public async Task RunPasteCodeAsync_SignsInWithoutEverListeningOnAPort()
+    {
+        string? exchangedRedirect = "not-called";
+        var flow = new LoopbackOAuthFlow(
+            new RecordingConsole(_ => "pasted"),
+            listen: (authorizeUri, redirectUri, state, ct) =>
+                throw new Xunit.Sdk.XunitException("The paste sign-in must not listen on a port."),
+            exchange: (code, appKey, appSecret, redirectUri, verifier, ct) =>
+            {
+                exchangedRedirect = redirectUri;
+                return Task.FromResult(new DropboxCredential(appKey, appSecret, "r", "a"));
+            },
+            openBrowser: _ => { });
+
+        var cred = await flow.RunPasteCodeAsync("k", null, CancellationToken.None);
+
+        Assert.Null(exchangedRedirect);
+        Assert.Equal("r", cred.RefreshToken);
+    }
+
+    [Fact]
+    public async Task RunAsync_RealListenerOnAPortInUse_NeverOpensTheRedirectSignInAndFallsBack()
+    {
+        // End to end through the real listener: the port is held by another socket,
+        // so the flow must find that out before opening any browser tab, and the only
+        // tab it opens is the paste sign-in (no redirect_uri).
+        var holder = new TcpListener(IPAddress.Loopback, 0);
+        holder.Start();
+        try
+        {
+            var port = ((IPEndPoint)holder.LocalEndpoint).Port;
+            var opened = new System.Collections.Generic.List<Uri>();
+            var console = new RecordingConsole(_ => "pasted");
+            var flow = new LoopbackOAuthFlow(
+                console,
+                listen: null,
+                exchange: (code, appKey, appSecret, redirectUri, verifier, ct) =>
+                    Task.FromResult(new DropboxCredential(appKey, appSecret, "r", "a")),
+                openBrowser: opened.Add);
+
+            await flow.RunAsync("k", null, port, CancellationToken.None);
+
+            var uri = Assert.Single(opened).ToString();
+            Assert.DoesNotContain("redirect_uri", uri);
+            Assert.Contains(console.Lines, l => l.Contains("another program", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            holder.Stop();
+        }
+    }
+
+    [Fact]
+    public void BuildAuthorizeUri_WithoutRedirectOrState_LeavesBothOut()
+    {
+        var uri = LoopbackOAuthFlow.BuildAuthorizeUri("k", redirectUri: null, state: null, codeChallenge: "abc").ToString();
+
+        Assert.DoesNotContain("redirect_uri", uri);
+        Assert.DoesNotContain("state=", uri);
+        Assert.Contains("code_challenge=abc", uri);
     }
 
     private static int GetFreeTcpPort()
