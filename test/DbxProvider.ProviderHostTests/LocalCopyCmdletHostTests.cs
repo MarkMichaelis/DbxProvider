@@ -364,6 +364,29 @@ $ExecutionContext.SessionState.Drive.New($dbx, 'global') | Out-Null
     }
 
     [Fact]
+    public void AddDifferingAsVersion_WhenTheManifestIsLocked_StillReportsTheRealFailure()
+    {
+        var fake = SeedStandardTree();
+        FileStream? lockHandle = null;
+        // Something (a spreadsheet, say) opens the manifest exclusively during the upload.
+        fake.OnUploadVersion = _ => lockHandle = new FileStream(_manifest, FileMode.Open, FileAccess.Read, FileShare.None);
+        fake.RestoreException = new InvalidOperationException("simulated restore failure");
+        try
+        {
+            var run = Run(fake,
+                "Compare-DropboxLocalCopy -Path $root -DropboxRoot '/Old' -ManifestPath $manifest -AddDifferingAsVersion -Confirm:$false | Out-Null",
+                expectErrors: true);
+
+            Assert.Contains("ACTION NEEDED", run.Exception?.Message + Errors(run.Ps));
+            Assert.Contains(run.Ps.Streams.Warning, w => w.Message.Contains("Could not write the manifest"));
+        }
+        finally
+        {
+            lockHandle?.Dispose();
+        }
+    }
+
+    [Fact]
     public void AddDifferingAsVersion_WhenTheUploadNeverReachedDropbox_ReportsDropboxUnchanged()
     {
         var fake = SeedStandardTree();

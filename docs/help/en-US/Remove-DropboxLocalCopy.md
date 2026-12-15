@@ -36,7 +36,7 @@ The cmdlet also refuses to run when:
 
 Each file produces one result with an Action of Deleted, WouldDelete (under `-WhatIf` or a declined prompt) or Kept, and a Reason. Every deletion is appended to `<ManifestPath>.deleted.log`. Files are deleted permanently, not moved to the Recycle Bin, so that the space is freed.
 
-The cmdlet asks for confirmation before each delete by default (`ConfirmImpact` is High). Run it with `-WhatIf` first.
+The cmdlet asks for confirmation before each delete by default (`ConfirmImpact` is High). It checks the local file again after the confirmation, right before the delete, so it reads each deleted file twice; large files take correspondingly longer. Run it with `-WhatIf` first.
 
 ## EXAMPLES
 
