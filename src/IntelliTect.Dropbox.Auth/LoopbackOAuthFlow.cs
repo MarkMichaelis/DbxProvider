@@ -152,7 +152,9 @@ public sealed class LoopbackOAuthFlow
                 WithReason(whyPasting, $"Couldn't ask for the code: {ex.Message}"), ex);
         }
 
-        var code = pasted?.Trim();
+        // Dropbox codes contain no whitespace; drop any a terminal adds when it
+        // wraps or pastes the code, rather than send Dropbox a code it rejects.
+        var code = pasted is null ? null : new string(pasted.Where(c => !char.IsWhiteSpace(c)).ToArray());
         if (string.IsNullOrEmpty(code))
         {
             throw new InvalidOperationException(

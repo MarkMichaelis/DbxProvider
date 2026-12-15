@@ -256,6 +256,12 @@ namespace DbxProvider.Cmdlets
                     Host.UI.WriteLine($"Refresh token (save for future use): {refreshToken}");
                 }
             }
+            catch (PipelineStoppedException)
+            {
+                // Ctrl+C (for example at the paste-code prompt): let PowerShell stop
+                // the pipeline cleanly rather than report a failed sign-in.
+                throw;
+            }
             catch (Exception ex)
             {
                 // Clear any lingering "Connecting to Dropbox..." progress so it does not

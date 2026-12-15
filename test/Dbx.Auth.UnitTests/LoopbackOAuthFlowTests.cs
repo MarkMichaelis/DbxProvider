@@ -201,6 +201,28 @@ public class LoopbackOAuthFlowTests
         Assert.Equal("access-abc", cred.AccessToken);
     }
 
+    [Theory]
+    [InlineData("abc-DEF_123")]
+    [InlineData("abc-DEF\r\n_123")]
+    [InlineData(" abc- DEF_1\t23 ")]
+    public async Task RunPasteCodeAsync_CodeWrappedOrSpacedByTheTerminal_ExchangesItWithoutTheWhitespace(string pasted)
+    {
+        string? exchangedCode = null;
+        var flow = new LoopbackOAuthFlow(
+            new RecordingConsole(_ => pasted),
+            listen: null,
+            exchange: (code, appKey, appSecret, redirectUri, verifier, ct) =>
+            {
+                exchangedCode = code;
+                return Task.FromResult(new DropboxCredential(appKey, appSecret, "r", "a"));
+            },
+            openBrowser: _ => { });
+
+        await flow.RunPasteCodeAsync("k", null, CancellationToken.None);
+
+        Assert.Equal("abc-DEF_123", exchangedCode);
+    }
+
     [Fact]
     public async Task RunAsync_PasteFallback_OpensAnAuthorizeUriWithoutARedirectButWithPkceAndOfflineAccess()
     {
@@ -324,7 +346,10 @@ public class LoopbackOAuthFlowTests
                     Task.FromResult(new DropboxCredential(appKey, appSecret, "r", "a")),
                 openBrowser: opened.Add);
 
-            await flow.RunAsync("k", null, port, CancellationToken.None);
+            // If the bind ever succeeded, the real listener would wait for a redirect
+            // that never comes; the timeout turns that into a failure, not a hang.
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await flow.RunAsync("k", null, port, timeout.Token);
 
             var uri = Assert.Single(opened).ToString();
             Assert.DoesNotContain("redirect_uri", uri);

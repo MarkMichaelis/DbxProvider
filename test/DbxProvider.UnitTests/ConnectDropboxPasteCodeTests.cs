@@ -73,6 +73,36 @@ public class ConnectDropboxPasteCodeTests
     }
 
     [Fact]
+    public void KeyGate_PauseWaitsForAKeyReadAlreadyInFlight()
+    {
+        // The monitor thread is mid-read when the prompt opens. Pause must not
+        // return (and the prompt must not start reading) until that read is done,
+        // or the monitor could take the first characters typed at the prompt.
+        var gate = new ConsoleKeyGate();
+        using var readStarted = new System.Threading.ManualResetEventSlim();
+        using var releaseRead = new System.Threading.ManualResetEventSlim();
+        var readFinished = false;
+
+        var monitor = System.Threading.Tasks.Task.Run(() => gate.TryWhileOpen(() =>
+        {
+            readStarted.Set();
+            releaseRead.Wait(TimeSpan.FromSeconds(5));
+            readFinished = true;
+            return false;
+        }));
+        Assert.True(readStarted.Wait(TimeSpan.FromSeconds(5)), "Monitor read never started.");
+
+        var pause = System.Threading.Tasks.Task.Run(() => gate.Pause());
+        Assert.False(pause.Wait(TimeSpan.FromMilliseconds(200)), "Pause returned while a key read was in flight.");
+
+        releaseRead.Set();
+        Assert.True(pause.Wait(TimeSpan.FromSeconds(5)), "Pause never returned after the read finished.");
+        Assert.True(readFinished);
+        monitor.Wait(TimeSpan.FromSeconds(5));
+        pause.Result.Dispose();
+    }
+
+    [Fact]
     public void KeyGate_ReturnsWhatTheMonitorReturnsWhenOpen()
     {
         Assert.True(new ConsoleKeyGate().TryWhileOpen(() => true));
