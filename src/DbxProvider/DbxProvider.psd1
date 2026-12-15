@@ -29,7 +29,11 @@
         # Search (cache-backed by default; -NoCache for server search_v2)
         'Search-Dropbox',        # Revisions
         # Conflict scan
-        'Find-DropboxConflict',        # Revisions
+        'Find-DropboxConflict',
+        # Local copies (verify a local folder against Dropbox, then remove what Dropbox has)
+        'Compare-DropboxLocalCopy',
+        'Remove-DropboxLocalCopy',
+        # Revisions
         'Get-DropboxRevision',
         'Restore-DropboxRevision',
         # Transfer
