@@ -1,6 +1,6 @@
 @{
     RootModule = 'DbxProvider.dll'
-    ModuleVersion = '1.0.0'
+    ModuleVersion = '1.1.0'
     GUID = 'b8e7c3a1-4d2f-4e5a-9c6b-7d8e9f0a1b2c'
     Author = 'DbxProvider Contributors'
     CompanyName = 'Community'
@@ -76,7 +76,7 @@
             Tags = @('Dropbox', 'Provider', 'CloudStorage', 'FileSystem', 'PSProvider')
             LicenseUri = ''
             ProjectUri = ''
-            ReleaseNotes = 'Initial release with full Dropbox API coverage via PSProvider and cmdlets.'
+            ReleaseNotes = '1.1.0: Connect-Dropbox explains why its redirect port cannot be used and falls back to signing in by pasting a code; new -PasteCode switch, chosen automatically over SSH.'
         }
     }
 }

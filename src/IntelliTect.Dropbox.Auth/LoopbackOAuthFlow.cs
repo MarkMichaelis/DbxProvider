@@ -35,7 +35,15 @@ public sealed class LoopbackOAuthFlow
 {
     private readonly IConsole _console;
     private readonly Func<Uri, string, string, CancellationToken, Task<OAuthCallback>> _listen;
-    private readonly Func<string, string, string?, string, string, CancellationToken, Task<DropboxCredential>> _exchange;
+    private readonly Func<string, string, string?, string?, string, CancellationToken, Task<DropboxCredential>> _exchange;
+    private readonly Action<Uri> _openBrowser;
+
+    /// <summary>
+    /// Whether <see cref="RunAsync"/> falls back to the paste-the-code sign-in
+    /// when the loopback port cannot be bound. Turn it off for hosts that cannot
+    /// read input; the bind failure is then thrown with its explanation.
+    /// </summary>
+    public bool PasteCodeFallback { get; set; } = true;
 
     /// <summary>
     /// Creates a flow that surfaces progress through <paramref name="console"/>
@@ -49,11 +57,13 @@ public sealed class LoopbackOAuthFlow
     internal LoopbackOAuthFlow(
         IConsole console,
         Func<Uri, string, string, CancellationToken, Task<OAuthCallback>>? listen,
-        Func<string, string, string?, string, string, CancellationToken, Task<DropboxCredential>>? exchange)
+        Func<string, string, string?, string?, string, CancellationToken, Task<DropboxCredential>>? exchange,
+        Action<Uri>? openBrowser = null)
     {
         _console = console ?? throw new ArgumentNullException(nameof(console));
         _listen = listen ?? ListenForCallbackAsync;
         _exchange = exchange ?? ExchangeCodeAsync;
+        _openBrowser = openBrowser ?? OpenSystemBrowser;
     }
 
     /// <summary>
@@ -72,11 +82,21 @@ public sealed class LoopbackOAuthFlow
         var redirectUri = $"http://localhost:{port.ToString(CultureInfo.InvariantCulture)}/";
         var state = Guid.NewGuid().ToString("N");
 
-        var codeVerifier = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");
+        var codeVerifier = NewCodeVerifier();
         var codeChallenge = ComputeS256Challenge(codeVerifier);
         var authorizeUri = BuildAuthorizeUri(appKey, redirectUri, state, codeChallenge);
 
-        var callback = await _listen(authorizeUri, redirectUri, state, ct).ConfigureAwait(false);
+        OAuthCallback callback;
+        try
+        {
+            callback = await _listen(authorizeUri, redirectUri, state, ct).ConfigureAwait(false);
+        }
+        catch (LoopbackBindException ex) when (PasteCodeFallback)
+        {
+            _console.Info(ex.Message);
+            _console.Info("Signing in by pasting a code instead.");
+            return await RunPasteCodeCoreAsync(appKey, appSecret, ex.Message, ct).ConfigureAwait(false);
+        }
 
         if (!string.IsNullOrEmpty(callback.Error))
             throw new InvalidOperationException($"OAuth flow returned error: {callback.Error}");
@@ -92,15 +112,125 @@ public sealed class LoopbackOAuthFlow
     }
 
     /// <summary>
+    /// Runs the sign-in without a loopback listener: Dropbox shows the
+    /// authorization code on its own page and the user pastes it back. Still
+    /// PKCE (S256) with offline access, and it needs no redirect URI registered
+    /// on the app -- so it works over SSH and when no local port can be bound.
+    /// </summary>
+    /// <param name="appKey">The Dropbox app key (client id).</param>
+    /// <param name="appSecret">The optional app secret (confidential apps only).</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <exception cref="InvalidOperationException">When no code is entered or input cannot be read.</exception>
+    public Task<DropboxCredential> RunPasteCodeAsync(string appKey, string? appSecret, CancellationToken ct = default)
+    {
+        if (string.IsNullOrEmpty(appKey)) throw new ArgumentNullException(nameof(appKey));
+        return RunPasteCodeCoreAsync(appKey, appSecret, whyPasting: null, ct);
+    }
+
+    private async Task<DropboxCredential> RunPasteCodeCoreAsync(
+        string appKey, string? appSecret, string? whyPasting, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        // No redirect_uri (so Dropbox displays the code) and no state: nothing
+        // comes back through a redirect to echo it. PKCE binds the code to this run.
+        var codeVerifier = NewCodeVerifier();
+        var authorizeUri = BuildAuthorizeUri(appKey, redirectUri: null, state: null, ComputeS256Challenge(codeVerifier));
+
+        _console.Info("Sign in to Dropbox in the browser and click Allow. Dropbox then shows a code to copy.");
+        _console.Info($"If the browser doesn't open, visit: {authorizeUri}");
+        _openBrowser(authorizeUri);
+
+        string? pasted;
+        try
+        {
+            pasted = _console.Prompt("Paste the code here (press Enter with no code to cancel): ");
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && IsNoInputException(ex))
+        {
+            throw new InvalidOperationException(
+                WithReason(whyPasting, $"Couldn't ask for the code: {ex.Message}"), ex);
+        }
+
+        var code = pasted?.Trim();
+        if (string.IsNullOrEmpty(code))
+        {
+            throw new InvalidOperationException(
+                WithReason(whyPasting, "No code was entered, so sign-in was cancelled."));
+        }
+
+        ct.ThrowIfCancellationRequested();
+        return await _exchange(code!, appKey, appSecret, null, codeVerifier, ct).ConfigureAwait(false);
+    }
+
+    // What hosts throw when they cannot read a line (non-interactive PowerShell
+    // throws an InvalidOperationException subtype). Anything else -- notably a
+    // pipeline stop -- propagates unchanged.
+    private static bool IsNoInputException(Exception ex)
+        => ex is InvalidOperationException || ex is NotSupportedException
+           || ex is NotImplementedException || ex is System.IO.IOException;
+
+    private static string WithReason(string? reason, string message)
+        => string.IsNullOrEmpty(reason) ? message : reason + Environment.NewLine + message;
+
+    private static string NewCodeVerifier()
+        => Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");
+
+    /// <summary>
+    /// Starts an <see cref="HttpListener"/> on <paramref name="redirectUri"/>.
+    /// When the port cannot be bound, throws a <see cref="LoopbackBindException"/>
+    /// whose message says why, from Windows' excluded port ranges and the active
+    /// TCP listeners.
+    /// </summary>
+    internal static HttpListener StartLoopbackListener(string redirectUri)
+    {
+        var listener = new HttpListener();
+        try
+        {
+            listener.Prefixes.Add(redirectUri);
+            listener.Start();
+            return listener;
+        }
+        catch (HttpListenerException ex)
+        {
+            listener.Close();
+            var port = new Uri(redirectUri).Port;
+            var report = LoopbackPortDiagnostics.Describe(
+                port, ex.NativeErrorCode, ex.Message,
+                LoopbackPortDiagnostics.ReadExcludedPortRanges(),
+                LoopbackPortDiagnostics.ReadListeningPorts());
+            throw new LoopbackBindException(port, report, ex);
+        }
+    }
+
+    private static void OpenSystemBrowser(Uri uri)
+    {
+        try
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo(uri.ToString()) { UseShellExecute = true };
+            System.Diagnostics.Process.Start(psi);
+        }
+        catch
+        {
+            // Browser may not open in some environments; user can copy the URL.
+        }
+    }
+
+    /// <summary>
     /// Builds the Dropbox authorize URI with PKCE (S256) and offline access.
     /// </summary>
-    public static Uri BuildAuthorizeUri(string appKey, string redirectUri, string state, string codeChallenge)
+    /// <remarks>
+    /// With a null <paramref name="redirectUri"/>, Dropbox shows the code on its
+    /// own page for the user to paste; <paramref name="state"/> is then pointless
+    /// and should be null too. Null values are left out of the URI.
+    /// </remarks>
+    public static Uri BuildAuthorizeUri(string appKey, string? redirectUri, string? state, string codeChallenge)
         => new Uri(
             "https://www.dropbox.com/oauth2/authorize" +
             $"?client_id={Uri.EscapeDataString(appKey)}" +
             "&response_type=code" +
-            $"&redirect_uri={Uri.EscapeDataString(redirectUri)}" +
-            $"&state={state}" +
+            (redirectUri is null ? string.Empty : $"&redirect_uri={Uri.EscapeDataString(redirectUri)}") +
+            (state is null ? string.Empty : $"&state={Uri.EscapeDataString(state)}") +
             $"&code_challenge={codeChallenge}" +
             "&code_challenge_method=S256" +
             "&token_access_type=offline");
@@ -117,33 +247,13 @@ public sealed class LoopbackOAuthFlow
     private async Task<OAuthCallback> ListenForCallbackAsync(
         Uri authorizeUri, string redirectUri, string state, CancellationToken ct)
     {
+        // Bind before opening the browser: if the port can't be used, the caller
+        // falls back without leaving a sign-in tab that could never finish.
+        using var listener = StartLoopbackListener(redirectUri);
+
         _console.Info("Opening browser for Dropbox authorization...");
         _console.Info($"If browser doesn't open, visit: {authorizeUri}");
-
-        try
-        {
-            var psi = new System.Diagnostics.ProcessStartInfo(authorizeUri.ToString())
-            { UseShellExecute = true };
-            System.Diagnostics.Process.Start(psi);
-        }
-        catch
-        {
-            // Browser may not open in some environments; user can copy the URL.
-        }
-
-        using var listener = new HttpListener();
-        try
-        {
-            listener.Prefixes.Add(redirectUri);
-            listener.Start();
-        }
-        catch (HttpListenerException ex)
-        {
-            throw new InvalidOperationException(
-                $"Failed to bind OAuth callback listener on {redirectUri}. " +
-                "Choose a different port via -RedirectPort and register http://localhost:<port>/ " +
-                $"in your Dropbox app's redirect URIs. Underlying error: {ex.Message}", ex);
-        }
+        _openBrowser(authorizeUri);
 
         _console.Info($"Waiting for authorization on {redirectUri} ...");
         _console.Info("(Press Ctrl+C to cancel.)");
@@ -237,7 +347,7 @@ public sealed class LoopbackOAuthFlow
     }
 
     private static async Task<DropboxCredential> ExchangeCodeAsync(
-        string code, string appKey, string? appSecret, string redirectUri, string codeVerifier, CancellationToken ct)
+        string code, string appKey, string? appSecret, string? redirectUri, string codeVerifier, CancellationToken ct)
     {
         var tokenResult = await DropboxOAuth2Helper.ProcessCodeFlowAsync(
             code, appKey, appSecret, redirectUri, null, codeVerifier).ConfigureAwait(false);

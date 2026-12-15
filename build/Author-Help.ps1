@@ -77,13 +77,16 @@ filesystem provider).
            Desc = 'Reuses previously-saved credentials. This is the typical command at the start of a script after the first interactive setup.' }
         @{ Code = 'Connect-Dropbox -AppKey $key -DriveName Work -RedirectPort 53000'
            Desc = 'Connects a second account under a separate drive name and uses a non-default redirect port (which must be registered in the Dropbox App Console).' }
+        @{ Code = 'Connect-Dropbox -AppKey $key -PasteCode'
+           Desc = 'Signs in without listening on a local port: sign in to Dropbox in the browser, click Allow, then paste the code Dropbox shows. Useful over SSH, or when the redirect port is reserved on this computer.' }
     )
     Parameters = @{
         AccessToken  = 'Short-lived Dropbox API access token. Selects the **Token** parameter set; no OAuth flow is run and no credentials are saved.'
         AppKey       = 'Dropbox app key (client ID) issued by the Dropbox App Console. Required for the OAuth flow unless one is already saved in the credential store.'
         AppSecret    = 'Dropbox app secret. Required for "Full Dropbox" / confidential apps; omit for PKCE-only public apps.'
         RefreshToken = 'Long-lived OAuth refresh token. Provide this to skip the browser flow when you have obtained the token out-of-band.'
-        RedirectPort = 'Local TCP port the OAuth callback listener binds to. Must match a redirect URI registered in the Dropbox App Console (e.g. ``http://localhost:52475/``). Defaults to 52475.'
+        RedirectPort = 'Local TCP port the OAuth callback listener binds to. Must match a redirect URI registered in the Dropbox App Console (e.g. ``http://localhost:52475/``). Defaults to 52475. If the port can''t be used, the cmdlet explains why, suggests a free port, and falls back to the paste-the-code sign-in (see ``-PasteCode``).'
+        PasteCode    = 'Sign in by pasting the code Dropbox shows, instead of listening on ``-RedirectPort`` for the browser''s return. Needs no redirect URI registered on the app. Chosen automatically in an SSH session unless ``-RedirectPort`` is given, and used as a fallback when the redirect port can''t be used. Needs an interactive window to paste the code into.'
         NoSave       = 'Do not persist credentials after a successful connect. The refresh token (if any) is printed to the host so you can save it yourself.'
         DriveName    = 'Name to give the resulting PSDrive. Defaults to ``Dbx``. Use a unique name per connected account.'
     }

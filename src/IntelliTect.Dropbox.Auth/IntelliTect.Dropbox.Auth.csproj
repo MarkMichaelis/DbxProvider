@@ -13,7 +13,7 @@
   <!-- NuGet packaging metadata -->
   <PropertyGroup>
     <PackageId>IntelliTect.Dropbox.Auth</PackageId>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <Authors>MarkMichaelis</Authors>
     <Description>Reusable Dropbox OAuth onboarding: loopback PKCE flow, default-browser detection, and Playwright-driven app registration. Extracted from DbxProvider.</Description>
     <RepositoryUrl>https://github.com/MarkMichaelis/DbxProvider</RepositoryUrl>
