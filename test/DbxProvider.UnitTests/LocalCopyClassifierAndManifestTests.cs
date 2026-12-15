@@ -14,6 +14,30 @@ public class LocalCopyClassifierAndManifestTests
         r.Select(x => new DropboxRevision { Rev = x.rev, ContentHash = x.hash }).ToList();
 
     [Fact]
+    public void ANewRecord_IsUnknown_AndNeverCountsAsMatched()
+    {
+        var record = new LocalCopyRecord();
+
+        Assert.Equal(LocalCopyStatus.Unknown, record.Status);
+        Assert.False(record.IsMatched);
+        Assert.False(record.HasDefiniteResult);
+    }
+
+    [Fact]
+    public void EveryVerdictIsAMatch_IgnoresErrorsAndSkips_ButNeedsAtLeastOneVerdict()
+    {
+        LocalCopyRecord R(LocalCopyStatus s) => new() { Status = s };
+
+        Assert.True(LocalCopyRecord.EveryVerdictIsAMatch(
+            new[] { R(LocalCopyStatus.MatchedCurrent), R(LocalCopyStatus.Error), R(LocalCopyStatus.Skipped) }, out var n));
+        Assert.Equal(1, n);
+        Assert.False(LocalCopyRecord.EveryVerdictIsAMatch(
+            new[] { R(LocalCopyStatus.MatchedCurrent), R(LocalCopyStatus.NotInDropbox) }, out _));
+        Assert.False(LocalCopyRecord.EveryVerdictIsAMatch(
+            new[] { R(LocalCopyStatus.Error), R(LocalCopyStatus.Skipped) }, out _));
+    }
+
+    [Fact]
     public void CurrentMatch_WinsOverEverything()
     {
         var (status, rev) = LocalCopyClassifier.Classify(H, Live(H), Revs(("r1", H)), "/elsewhere/f.jpg");
