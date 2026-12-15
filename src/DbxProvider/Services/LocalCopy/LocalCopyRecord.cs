@@ -10,6 +10,8 @@ namespace DbxProvider.Services.LocalCopy
     /// <summary>What Dropbox has for one local file.</summary>
     public enum LocalCopyStatus
     {
+        /// <summary>Not classified yet. The default, so a record that was never checked is never deletable.</summary>
+        Unknown,
         /// <summary>The current Dropbox file at the mapped path has the same content.</summary>
         MatchedCurrent,
         /// <summary>A current Dropbox file at another path has the same content.</summary>
@@ -54,8 +56,23 @@ namespace DbxProvider.Services.LocalCopy
         public bool IsMatched => Status is LocalCopyStatus.MatchedCurrent or LocalCopyStatus.MatchedElsewhere
             or LocalCopyStatus.MatchedRevision or LocalCopyStatus.MatchedDeletedRevision;
 
-        /// <summary>True when the file was hashed (not skipped).</summary>
-        public bool WasHashed => Status != LocalCopyStatus.Skipped && !string.IsNullOrEmpty(ContentHash);
+        /// <summary>True when the check reached a verdict: matched, differs, or not in Dropbox.
+        /// Skipped files and errors are not verdicts.</summary>
+        public bool HasDefiniteResult => IsMatched
+            || Status is LocalCopyStatus.Differs or LocalCopyStatus.NotInDropbox;
+
+        /// <summary>
+        /// The "same folder seen twice" red flag: true when at least one file reached a
+        /// verdict and every verdict is a match, so nothing would be kept. Errors and
+        /// skipped files do not count either way. <paramref name="verdicts"/> is the
+        /// number of files with a verdict.
+        /// </summary>
+        public static bool EveryVerdictIsAMatch(IEnumerable<LocalCopyRecord> records, out int verdicts)
+        {
+            var definite = records.Where(r => r.HasDefiniteResult).ToList();
+            verdicts = definite.Count;
+            return definite.Count > 0 && definite.All(r => r.IsMatched);
+        }
 
         internal void AppendNote(string note) =>
             Note = string.IsNullOrEmpty(Note) ? note : Note + "; " + note;

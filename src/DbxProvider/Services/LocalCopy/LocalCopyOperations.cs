@@ -41,6 +41,9 @@ namespace DbxProvider.Services.LocalCopy
         /// <summary>The Dropbox API maximum for list_revisions.</summary>
         public const int MaxRevisions = 100;
 
+        /// <summary>How many same-content files elsewhere are confirmed live before giving up.</summary>
+        public const int MaxElsewhereConfirmations = 3;
+
         /// <summary>Normalizes a Dropbox folder such as <c>Photos</c>, <c>/Photos/</c> or <c>Dbx:\Photos</c>
         /// to <c>/Photos</c>; the account root becomes an empty string.</summary>
         public static string NormalizeDropboxRoot(string? dropboxRoot)
@@ -88,7 +91,7 @@ namespace DbxProvider.Services.LocalCopy
                     record.AppendNote($"Size changed while scanning ({record.Length} -> {stream.Length})");
                 record.Length = stream.Length;
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 Fail(record, "Could not read the local file: " + ex.Message);
             }
@@ -147,7 +150,7 @@ namespace DbxProvider.Services.LocalCopy
                             .ToList();
                         record.ElsewhereCount = others.Count;
                         // The cache may be stale: confirm a hit against Dropbox before trusting it.
-                        foreach (var candidate in others.Take(3))
+                        foreach (var candidate in others.Take(MaxElsewhereConfirmations))
                         {
                             var live = await TryGetMetadataAsync(service, candidate, includeDeleted: false, ct).ConfigureAwait(false);
                             if (live != null && !live.IsFolder && LocalCopyClassifier.SameHash(live.ContentHash, record.ContentHash))
@@ -156,6 +159,8 @@ namespace DbxProvider.Services.LocalCopy
                                 break;
                             }
                         }
+                        if (confirmed == null && others.Count > MaxElsewhereConfirmations)
+                            record.AppendNote($"Only {MaxElsewhereConfirmations} of {others.Count} same-content files elsewhere were checked live");
                     }
                 }
 
@@ -190,28 +195,39 @@ namespace DbxProvider.Services.LocalCopy
         /// the history. Returns null on success, or the failure message (the record is
         /// updated either way).
         /// </summary>
+        /// <remarks>
+        /// <paramref name="ct"/> is honoured only before the upload starts. From then on
+        /// the sequence runs to the end: an abandoned upload can still land in Dropbox,
+        /// and stopping before the restore would leave the local copy as the current file.
+        /// A failed upload is never taken at its word either: Dropbox is re-read to learn
+        /// whether the write landed (a lost response, or a retry that then hit the rev
+        /// conflict).
+        /// </remarks>
         public static async Task<string?> InsertVersionAsync(DropboxServiceClient service, LocalCopyRecord record,
             CancellationToken ct)
         {
             if (record.Status != LocalCopyStatus.Differs)
                 throw new InvalidOperationException("Only a record whose status is Differs can be added as a version.");
+            ct.ThrowIfCancellationRequested();
 
+            var none = CancellationToken.None;
             var expectedRev = record.CurrentRev;
             var expectedHash = record.CurrentContentHash;
             var modified = record.LastWriteTimeUtc ?? DateTime.UtcNow;
+            var path = record.DropboxPath;
 
             DropboxItem uploaded;
             try
             {
                 using var stream = LocalFileIdentity.OpenRead(record.LocalPath);
-                uploaded = await service.UploadVersionAsync(record.DropboxPath, stream, expectedRev, modified,
-                    record.ContentHash, ct).ConfigureAwait(false);
+                uploaded = await service.UploadVersionAsync(path, stream, expectedRev, modified, record.ContentHash, none)
+                    .ConfigureAwait(false);
             }
-            catch (OperationCanceledException) { throw; }
             catch (Exception ex)
             {
-                // Nothing reached Dropbox (or Dropbox refused it); the current file is untouched.
-                return Fail(record, "Version not added; Dropbox unchanged: " + ex.Message);
+                var (landed, failure) = await FindLandedUploadAsync(service, record, expectedRev, ex).ConfigureAwait(false);
+                if (landed == null) return Fail(record, failure!);
+                uploaded = landed;
             }
 
             bool uploadedExpected = LocalCopyClassifier.SameHash(uploaded.ContentHash, record.ContentHash);
@@ -219,27 +235,36 @@ namespace DbxProvider.Services.LocalCopy
             DropboxItem restored;
             try
             {
-                restored = await service.RestoreAsync(record.DropboxPath, expectedRev, ct).ConfigureAwait(false);
+                restored = await service.RestoreAsync(path, expectedRev, none).ConfigureAwait(false);
             }
-            catch (OperationCanceledException) { throw; }
             catch (Exception ex)
             {
                 return Fail(record,
                     $"ACTION NEEDED: the local copy is now the CURRENT Dropbox file (rev {uploaded.Rev}) because restoring " +
-                    $"rev {expectedRev} failed: {ex.Message}. Run: Restore-DropboxRevision -Path '{record.DropboxPath}' -Rev {expectedRev}");
+                    $"rev {expectedRev} failed: {ex.Message}. Run: Restore-DropboxRevision -Path '{path}' -Rev {expectedRev}");
             }
 
             if (!LocalCopyClassifier.SameHash(restored.ContentHash, expectedHash))
                 return Fail(record,
                     $"ACTION NEEDED: after the restore the current content hash is {restored.ContentHash}, not the original " +
-                    $"{expectedHash}. Check '{record.DropboxPath}' with Get-DropboxRevision.");
+                    $"{expectedHash}. Check '{path}' with Get-DropboxRevision.");
 
             if (!uploadedExpected)
                 return Fail(record,
                     $"The uploaded version (rev {uploaded.Rev}) has hash {uploaded.ContentHash}, not the scanned " +
                     $"{record.ContentHash}: the local file changed. The current content was restored (rev {restored.Rev}).");
 
-            var history = await ListRevisionsOrEmptyAsync(service, record.DropboxPath, ct).ConfigureAwait(false);
+            List<DropboxRevision> history;
+            try
+            {
+                history = await ListRevisionsOrEmptyAsync(service, path, none).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                return Fail(record,
+                    $"The local copy was stored as rev {uploaded.Rev} and the current content restored (rev {restored.Rev}), " +
+                    $"but the history could not be listed to confirm it: {ex.Message}. Run Compare-DropboxLocalCopy again to re-check.");
+            }
             if (!history.Any(r => r.Rev == uploaded.Rev && LocalCopyClassifier.SameHash(r.ContentHash, record.ContentHash)))
                 return Fail(record,
                     $"The added version (rev {uploaded.Rev}) is not in the file's history. The current content is intact (rev {restored.Rev}).");
@@ -253,6 +278,43 @@ namespace DbxProvider.Services.LocalCopy
         }
 
         /// <summary>
+        /// After a failed version upload, re-reads the Dropbox file to learn what happened.
+        /// Returns the landed upload's metadata when the local content is now the current
+        /// file (so the caller restores the previous revision), otherwise the failure message.
+        /// </summary>
+        private static async Task<(DropboxItem? Landed, string? Failure)> FindLandedUploadAsync(
+            DropboxServiceClient service, LocalCopyRecord record, string expectedRev, Exception uploadError)
+        {
+            var none = CancellationToken.None;
+            var path = record.DropboxPath;
+            try
+            {
+                var now = await TryGetMetadataAsync(service, path, includeDeleted: false, none).ConfigureAwait(false);
+                bool live = now != null && !now.IsFolder && !now.IsDeleted;
+                if (live && now!.Rev == expectedRev)
+                    return (null, "Version not added; Dropbox unchanged: " + uploadError.Message);
+                if (live && LocalCopyClassifier.SameHash(now!.ContentHash, record.ContentHash))
+                    return (now, null); // the write landed although the call failed
+
+                var history = await ListRevisionsOrEmptyAsync(service, path, none).ConfigureAwait(false);
+                var stored = history.FirstOrDefault(r => LocalCopyClassifier.SameHash(r.ContentHash, record.ContentHash));
+                var nowRev = live ? now!.Rev : "(no current file)";
+                return stored == null
+                    ? (null, $"Version not added; Dropbox unchanged by this run: the file changed since the check " +
+                             $"(rev {expectedRev} -> {nowRev}), so the upload was refused ({uploadError.Message}). " +
+                             "Run Compare-DropboxLocalCopy again.")
+                    : (null, $"Check '{path}' with Get-DropboxRevision: the local copy was stored as rev {stored.Rev}, but the " +
+                             $"file changed again afterwards (now {nowRev}). Nothing was restored.");
+            }
+            catch (Exception checkError)
+            {
+                return (null,
+                    $"ACTION NEEDED: adding the version failed ({uploadError.Message}) and '{path}' could not be re-checked " +
+                    $"({checkError.Message}). Check it with Get-DropboxRevision; if the local copy is the current file, run: " +
+                    $"Restore-DropboxRevision -Path '{path}' -Rev {expectedRev}");
+            }
+        }
+        /// <summary>
         /// Re-checks a local file just before deletion. Returns null when the file is
         /// unchanged and safe to consider, otherwise the reason to keep it.
         /// </summary>
@@ -261,23 +323,24 @@ namespace DbxProvider.Services.LocalCopy
             var path = record.LocalPath;
             if (!LocalFileIdentity.IsSameOrUnder(path, record.LocalRoot) || string.Equals(path.TrimEnd('\\'), record.LocalRoot.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
                 return "The path is not inside the manifest's local folder";
-            if (!File.Exists(path)) return "The file no longer exists";
-
-            // No component between the file and the root may be a junction or symlink.
-            var root = record.LocalRoot.TrimEnd('\\');
-            for (var p = path; p != null && p.Length >= root.Length; p = Path.GetDirectoryName(p))
-            {
-                if (File.GetAttributes(p).HasFlag(FileAttributes.ReparsePoint))
-                    return $"'{p}' is a reparse point (junction or symlink)";
-                if (string.Equals(p.TrimEnd('\\'), root, StringComparison.OrdinalIgnoreCase)) break;
-            }
-
-            var info = new FileInfo(path);
-            if (LocalTreeWalker.IsPlaceholder(info.Attributes)) return "The file is now a cloud placeholder";
-            if (info.Length != record.Length) return $"The size changed ({record.Length} -> {info.Length})";
 
             try
             {
+                if (!File.Exists(path)) return "The file no longer exists";
+
+                // No component between the file and the root may be a junction or symlink.
+                var root = record.LocalRoot.TrimEnd('\\');
+                for (var p = path; p != null && p.Length >= root.Length; p = Path.GetDirectoryName(p))
+                {
+                    if (File.GetAttributes(p).HasFlag(FileAttributes.ReparsePoint))
+                        return $"'{p}' is a reparse point (junction or symlink)";
+                    if (string.Equals(p.TrimEnd('\\'), root, StringComparison.OrdinalIgnoreCase)) break;
+                }
+
+                var info = new FileInfo(path);
+                if (LocalTreeWalker.IsPlaceholder(info.Attributes)) return "The file is now a cloud placeholder";
+                if (info.Length != record.Length) return $"The size changed ({record.Length} -> {info.Length})";
+
                 using var stream = LocalFileIdentity.OpenRead(path);
                 var final = LocalFileIdentity.GetFinalPath(stream.SafeFileHandle, path);
                 if (!LocalFileIdentity.IsSameOrUnder(final, rootFinal))
@@ -288,7 +351,7 @@ namespace DbxProvider.Services.LocalCopy
                 if (!LocalCopyClassifier.SameHash(hash, record.ContentHash))
                     return "The content changed since the manifest was written";
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 return "Could not read the file: " + ex.Message;
             }

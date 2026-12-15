@@ -341,6 +341,255 @@ $ExecutionContext.SessionState.Drive.New($dbx, 'global') | Out-Null
         Assert.Contains("Dropbox unchanged", failure);
         Assert.Empty(fake.VersionUploads);
         Assert.Empty(fake.Restores);
+        Assert.Equal("edited on another device", Encoding.UTF8.GetString(fake.FileBytes["/Old/changed.txt"]));
+    }
+
+    [Fact]
+    public void AddDifferingAsVersion_WhenTheUploadLandedButItsResponseWasLost_StillRestoresTheCurrentContent()
+    {
+        var fake = SeedStandardTree();
+        var before = fake.RevisionsByPath["/Old/changed.txt"].Single();
+        fake.UploadVersionFailsAfterCommit = new System.Net.Http.HttpRequestException("connection reset after commit");
+
+        Run(fake,
+            "Compare-DropboxLocalCopy -Path $root -DropboxRoot '/Old' -ManifestPath $manifest -AddDifferingAsVersion -Confirm:$false | Out-Null");
+
+        // The failed call is not taken at its word: Dropbox is re-read, the landed upload
+        // is found, and the original content is put back on top.
+        Assert.Equal(before.Rev, Assert.Single(fake.Restores).Rev);
+        Assert.Equal(DropboxEdit, fake.FileBytes["/Old/changed.txt"]);
+        var row = ReadManifest()["changed.txt"];
+        Assert.Equal(LocalCopyStatus.MatchedRevision, row.Status);
+        Assert.Contains("VersionAdded", row.Note);
+    }
+
+    [Fact]
+    public void AddDifferingAsVersion_WhenTheUploadNeverReachedDropbox_ReportsDropboxUnchanged()
+    {
+        var fake = SeedStandardTree();
+        fake.UploadVersionFailsBeforeCommit = new System.Net.Http.HttpRequestException("timed out");
+
+        var run = Run(fake,
+            "Compare-DropboxLocalCopy -Path $root -DropboxRoot '/Old' -ManifestPath $manifest -AddDifferingAsVersion -Confirm:$false -ErrorAction Continue | Out-Null",
+            expectErrors: true);
+
+        Assert.Contains("Dropbox unchanged", Errors(run.Ps));
+        Assert.Empty(fake.Restores);
+        Assert.Equal(DropboxEdit, fake.FileBytes["/Old/changed.txt"]);
+        Assert.Equal(LocalCopyStatus.Error, ReadManifest()["changed.txt"].Status);
+    }
+
+    [Fact]
+    public void AddDifferingAsVersion_WhenAnotherDeviceEditsDuringAFailedUpload_RestoresNothing()
+    {
+        var fake = SeedStandardTree();
+        var otherDevice = Encoding.UTF8.GetBytes("edited on a phone meanwhile");
+        fake.OnUploadVersion = path => fake.SeedFile(path, otherDevice);
+        fake.UploadVersionFailsBeforeCommit = new System.Net.Http.HttpRequestException("timed out");
+
+        var run = Run(fake,
+            "Compare-DropboxLocalCopy -Path $root -DropboxRoot '/Old' -ManifestPath $manifest -AddDifferingAsVersion -Confirm:$false -ErrorAction Continue | Out-Null",
+            expectErrors: true);
+
+        // The newer edit is not the local copy, so nothing is restored over it.
+        Assert.Empty(fake.Restores);
+        Assert.Equal(otherDevice, fake.FileBytes["/Old/changed.txt"]);
+        Assert.Contains("changed since the check", Errors(run.Ps));
+    }
+
+    [Fact]
+    public void InsertVersion_WhenCancelledAfterTheUploadStarts_StillRestoresTheCurrentContent()
+    {
+        var fake = SeedStandardTree();
+        Run(fake, "Compare-DropboxLocalCopy -Path $root -DropboxRoot '/Old' -ManifestPath $manifest | Out-Null");
+        var row = LocalCopyManifest.Read(_manifest).Single(r => r.RelativePath == "changed.txt");
+        using var cts = new System.Threading.CancellationTokenSource();
+        fake.OnUploadVersion = _ => cts.Cancel(); // Ctrl+C while the upload is in flight
+
+        var failure = LocalCopyOperations.InsertVersionAsync(fake, row, cts.Token).GetAwaiter().GetResult();
+
+        Assert.Null(failure);
+        Assert.Single(fake.Restores);
+        Assert.Equal(DropboxEdit, fake.FileBytes["/Old/changed.txt"]);
+    }
+
+    [Fact]
+    public void InsertVersion_WhenAlreadyCancelled_UploadsNothing()
+    {
+        var fake = SeedStandardTree();
+        Run(fake, "Compare-DropboxLocalCopy -Path $root -DropboxRoot '/Old' -ManifestPath $manifest | Out-Null");
+        var row = LocalCopyManifest.Read(_manifest).Single(r => r.RelativePath == "changed.txt");
+
+        Assert.ThrowsAny<OperationCanceledException>(() =>
+            LocalCopyOperations.InsertVersionAsync(fake, row, new System.Threading.CancellationToken(true)).GetAwaiter().GetResult());
+        Assert.Empty(fake.VersionUploads);
+    }
+
+    [Fact]
+    public void AddDifferingAsVersion_WhenTheHistoryCannotBeListed_RecordsTheResult_AndWritesTheManifest()
+    {
+        var fake = SeedStandardTree();
+        fake.OnUploadVersion = _ => fake.ListRevisionsException = new System.Net.Http.HttpRequestException("history unavailable");
+
+        var run = Run(fake,
+            "Compare-DropboxLocalCopy -Path $root -DropboxRoot '/Old' -ManifestPath $manifest -AddDifferingAsVersion -Confirm:$false | Out-Null",
+            expectErrors: true);
+
+        Assert.Equal(DropboxEdit, fake.FileBytes["/Old/changed.txt"]);
+        var row = ReadManifest()["changed.txt"];
+        Assert.Equal(LocalCopyStatus.Error, row.Status);
+        Assert.Contains("could not be listed", row.Note);
+        Assert.Contains("could not be listed", run.Exception?.Message + Errors(run.Ps));
+    }
+
+    [Fact]
+    public void EveryDefiniteResultMatched_IsARedFlag_EvenWhenAnotherFileHadAnError()
+    {
+        var fake = new FakeDropboxServiceClient(new List<DropboxItem>());
+        Local("a.txt", Same);
+        fake.SeedFile("/Old/a.txt", Same);
+        Local("b.txt", NewOnly);
+        fake.MetadataFailures["/Old/b.txt"] = new InvalidOperationException("simulated network failure");
+
+        var compare = Run(fake, "Compare-DropboxLocalCopy -Path $root -DropboxRoot '/Old' -ManifestPath $manifest | Out-Null");
+        var remove = Run(fake, "Remove-DropboxLocalCopy -ManifestPath $manifest -Confirm:$false", expectErrors: true);
+
+        // An error is not a file that was kept on purpose: it proves nothing about the folder.
+        Assert.Contains(compare.Ps.Streams.Warning, w => w.Message.Contains("RED FLAG"));
+        Assert.NotNull(remove.Exception);
+        Assert.Contains("none would be kept", remove.Exception!.Message);
+        Assert.True(File.Exists(Path.Combine(_root, "a.txt")));
+    }
+
+    [Fact]
+    public void Compare_DoesNotTakeFoldersFromThePipeline_SoOneManifestIsNeverOverwrittenByTheNext()
+    {
+        var fake = SeedStandardTree();
+
+        var run = Run(fake, "Get-Item -LiteralPath $root | Compare-DropboxLocalCopy -DropboxRoot '/Old' -ManifestPath $manifest",
+            expectErrors: true);
+
+        Assert.True(run.Exception != null || run.Ps.HadErrors);
+        Assert.False(File.Exists(_manifest));
+    }
+
+    [Fact]
+    public void Compare_RefusesAFolderInsideTheDropboxSyncFolder()
+    {
+        var fake = new FakeDropboxServiceClient(new List<DropboxItem>());
+        var sync = Path.Combine(_base, "Dropbox");
+        var inside = Path.Combine(sync, "Photos");
+        Directory.CreateDirectory(inside);
+        File.WriteAllText(Path.Combine(inside, "a.jpg"), "photo");
+        var info = Path.Combine(_base, "info.json");
+        File.WriteAllText(info, "{\"personal\": {\"path\": " + System.Text.Json.JsonSerializer.Serialize(sync) + "}}");
+        var previous = SyncRootGuard.InfoJsonPaths;
+        SyncRootGuard.InfoJsonPaths = new[] { info };
+        try
+        {
+            var run = Run(fake, $"Compare-DropboxLocalCopy -Path '{inside}' -ManifestPath $manifest", expectErrors: true);
+
+            Assert.NotNull(run.Exception);
+            Assert.Contains("inside the Dropbox sync folder", run.Exception!.Message);
+            Assert.False(File.Exists(_manifest));
+        }
+        finally
+        {
+            SyncRootGuard.InfoJsonPaths = previous;
+        }
+    }
+
+    [Fact]
+    public void Compare_RefusesAFolderReachedThroughAJunctionHigherUp()
+    {
+        var fake = SeedStandardTree();
+        var link = Path.Combine(_base, "link");
+        Junction(link, _base);
+        try
+        {
+            var run = Run(fake, $"Compare-DropboxLocalCopy -Path '{Path.Combine(link, "old")}' -DropboxRoot '/Old' -ManifestPath $manifest",
+                expectErrors: true);
+
+            Assert.NotNull(run.Exception);
+            Assert.Contains("junction or symlink", run.Exception!.Message);
+        }
+        finally
+        {
+            Directory.Delete(link);
+        }
+    }
+
+    [Fact]
+    public void Compare_RefusesAManifestThatAJunctionPutsInsideTheScannedFolder()
+    {
+        var fake = SeedStandardTree();
+        var link = Path.Combine(_base, "alias");
+        Junction(link, _root);
+        try
+        {
+            var run = Run(fake, $"Compare-DropboxLocalCopy -Path $root -DropboxRoot '/Old' -ManifestPath '{Path.Combine(link, "m.csv")}'",
+                expectErrors: true);
+
+            Assert.NotNull(run.Exception);
+            Assert.Contains("outside the scanned folder", run.Exception!.Message);
+        }
+        finally
+        {
+            Directory.Delete(link);
+        }
+    }
+
+    [Fact]
+    public void Remove_KeepsAHardLinkedFile()
+    {
+        var fake = SeedStandardTree();
+        var otherName = Path.Combine(_outside, "same-hardlink.txt");
+        using (var p = Process.Start(new ProcessStartInfo("cmd.exe",
+                   $"/c mklink /H \"{otherName}\" \"{Path.Combine(_root, "same.txt")}\"")
+               { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true })!)
+        {
+            p.WaitForExit();
+            Assert.Equal(0, p.ExitCode);
+        }
+        Run(fake, CompareAll + " | Out-Null");
+
+        var run = Run(fake, "Remove-DropboxLocalCopy -ManifestPath $manifest -Confirm:$false");
+
+        Assert.True(File.Exists(Path.Combine(_root, "same.txt")));
+        var kept = run.Output.Single(o => ((string)o.Properties["LocalPath"].Value).EndsWith("same.txt"));
+        Assert.Equal("Kept", kept.Properties["Action"].Value);
+        Assert.Contains("hard links", (string)kept.Properties["Reason"].Value);
+    }
+
+    [Fact]
+    public void Remove_KeepsAFileThatBecameAPlaceholder()
+    {
+        var fake = SeedStandardTree();
+        Run(fake, CompareAll + " | Out-Null");
+        var path = Path.Combine(_root, "same.txt");
+        File.SetAttributes(path, File.GetAttributes(path) | FileAttributes.Offline);
+
+        var run = Run(fake, "Remove-DropboxLocalCopy -ManifestPath $manifest -Confirm:$false");
+
+        Assert.True(File.Exists(path));
+        var kept = run.Output.Single(o => ((string)o.Properties["LocalPath"].Value).EndsWith("same.txt"));
+        Assert.Equal("Kept", kept.Properties["Action"].Value);
+        Assert.Contains("placeholder", (string)kept.Properties["Reason"].Value);
+    }
+
+    [Fact]
+    public void Remove_WhenTheDeletionLogCannotBeWritten_StillReportsTheDeleteAndWarns()
+    {
+        var fake = SeedStandardTree();
+        Run(fake, CompareAll + " | Out-Null");
+        Directory.CreateDirectory(_manifest + ".deleted.log"); // a folder where the log file should go
+
+        var run = Run(fake, "Remove-DropboxLocalCopy -ManifestPath $manifest -Confirm:$false");
+
+        Assert.False(File.Exists(Path.Combine(_root, "same.txt")));
+        var deleted = run.Output.Single(o => ((string)o.Properties["LocalPath"].Value).EndsWith("same.txt"));
+        Assert.Equal("Deleted", deleted.Properties["Action"].Value);
+        Assert.Contains(run.Ps.Streams.Warning, w => w.Message.Contains("deletion log"));
     }
 
     [Fact]

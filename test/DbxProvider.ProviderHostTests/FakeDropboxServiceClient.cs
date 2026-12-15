@@ -146,6 +146,8 @@ public class FakeDropboxServiceClient : DropboxServiceClient
     public override Task<List<DropboxRevision>> ListRevisionsAsync(
         string path, int limit = 10, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (ListRevisionsException != null) throw ListRevisionsException;
         var norm = NormalizePath(path);
         return Task.FromResult(
             RevisionsByPath.TryGetValue(norm, out var revisions)
@@ -196,7 +198,7 @@ public class FakeDropboxServiceClient : DropboxServiceClient
         if (DownloadException != null) throw DownloadException;
         var norm = NormalizePath(path);
         if (!FileBytes.TryGetValue(norm, out var bytes))
-            throw new System.IO.FileNotFoundException("Not found: " + norm);
+            throw new DropboxPathNotFoundException(norm);
         var item = _items.FirstOrDefault(i => i.Path == norm)
             ?? new DropboxItem { Name = norm.TrimStart('/'), Path = norm, IsFolder = false, Id = "id:" + norm, Length = (ulong)bytes.Length };
         return Task.FromResult(((System.IO.Stream)new System.IO.MemoryStream(bytes, writable: false), item));
@@ -244,8 +246,9 @@ public class FakeDropboxServiceClient : DropboxServiceClient
         if (MetadataFailures.TryGetValue(norm, out var failure)) throw failure;
         if (string.IsNullOrEmpty(norm))
             return Task.FromResult(new DropboxItem { Name = "", Path = "/", IsFolder = true, Id = "root" });
+        cancellationToken.ThrowIfCancellationRequested();
         var item = _items.FirstOrDefault(i => i.Path == norm)
-            ?? throw new System.IO.FileNotFoundException("Not found: " + norm);
+            ?? throw new DropboxPathNotFoundException(norm);
         return Task.FromResult(item);
     }
 
@@ -311,6 +314,20 @@ public class FakeDropboxServiceClient : DropboxServiceClient
     /// <summary>When set, <see cref="RestoreAsync"/> throws this, to simulate a restore that fails after an upload.</summary>
     public Exception? RestoreException { get; set; }
 
+    /// <summary>When set, <see cref="ListRevisionsAsync"/> throws this.</summary>
+    public Exception? ListRevisionsException { get; set; }
+
+    /// <summary>Runs at the start of every version upload, with the normalized path --
+    /// for example to cancel a token, or to edit the file "from another device".</summary>
+    public Action<string>? OnUploadVersion { get; set; }
+
+    /// <summary>When set, a version upload throws this before anything reaches the store.</summary>
+    public Exception? UploadVersionFailsBeforeCommit { get; set; }
+
+    /// <summary>When set, a version upload stores the new revision and then throws this,
+    /// like a response lost after Dropbox committed the write.</summary>
+    public Exception? UploadVersionFailsAfterCommit { get; set; }
+
     /// <summary>Every version upload, in order: (path, expected rev, content).</summary>
     public List<(string Path, string ExpectedRev, byte[] Content)> VersionUploads { get; } = new();
 
@@ -373,7 +390,10 @@ public class FakeDropboxServiceClient : DropboxServiceClient
     public override Task<DropboxItem> UploadVersionAsync(string path, System.IO.Stream content, string expectedRev,
         DateTime clientModifiedUtc, string? contentHash = null, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var norm = NormalizePath(path);
+        OnUploadVersion?.Invoke(norm);
+        if (UploadVersionFailsBeforeCommit != null) throw UploadVersionFailsBeforeCommit;
         var current = _items.FirstOrDefault(i => i.Path == norm && !i.IsFolder && !i.IsDeleted);
         if (current == null || current.Rev != expectedRev)
             throw new InvalidOperationException($"path/conflict/file: current rev is {current?.Rev ?? "(none)"}, not {expectedRev}");
@@ -384,11 +404,14 @@ public class FakeDropboxServiceClient : DropboxServiceClient
             && contentHash != DropboxContentHasher.Compute(new System.IO.MemoryStream(bytes)))
             throw new InvalidOperationException("content_hash_mismatch");
         VersionUploads.Add((norm, expectedRev, bytes));
-        return Task.FromResult(SeedFile(norm, bytes, clientModifiedUtc));
+        var stored = SeedFile(norm, bytes, clientModifiedUtc);
+        if (UploadVersionFailsAfterCommit != null) throw UploadVersionFailsAfterCommit;
+        return Task.FromResult(stored);
     }
 
     public override Task<DropboxItem> RestoreAsync(string path, string rev, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (RestoreException != null) throw RestoreException;
         var norm = NormalizePath(path);
         Restores.Add((norm, rev));

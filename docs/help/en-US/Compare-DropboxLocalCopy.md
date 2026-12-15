@@ -46,11 +46,11 @@ The cmdlet writes one manifest row per file and returns one summary row per stat
 
 **Safety rules.** The cmdlet is report-only unless you use `-AddDifferingAsVersion`.
 
-- It never follows a junction, symlink or other reparse point, and it refuses a folder that is one.
+- It never follows a junction, symlink or other reparse point. It refuses a folder that is one, or that is reached through one (a junction or symlink in a folder above it).
 - It skips cloud placeholders (online-only files) without opening them, so they are not downloaded. It also skips empty files.
-- It refuses a folder that is inside the Dropbox sync folder, or that contains it. It reads the sync folder from the Dropbox client's `info.json` and compares final paths, so a junction cannot hide it. A match is therefore always a different file, never the Dropbox copy seen twice.
+- It refuses a folder that is inside the Dropbox sync folder, or that contains it. It reads the sync folder from the Dropbox client's `info.json` (under `%LOCALAPPDATA%\Dropbox` or `%APPDATA%\Dropbox`) and compares final paths, so a junction cannot hide it. A match is therefore always a different file, never the Dropbox copy seen twice.
 - It checks that each opened file resolves inside the scanned folder, and it records hard-linked files.
-- When every hashed file matches and nothing would be kept, it writes a RED FLAG warning. That is how a folder looks when it is compared with itself.
+- When every checked file matches and nothing would be kept, it writes a RED FLAG warning. That is how a folder looks when it is compared with itself. Files that were skipped or had errors do not count.
 
 **Versions expire.** Dropbox keeps older versions only for the version-history period of your plan (for example 30 days on Basic and Plus, longer on other plans). A MatchedRevision or MatchedDeletedRevision file is safe to remove only while that version exists. Versions are listed by path, so versions from before the file was moved or renamed are not seen.
 
@@ -60,7 +60,7 @@ The cmdlet writes one manifest row per file and returns one summary row per stat
 2. It restores the previous current revision, so the current content is on top again.
 3. It checks by content hash that the current content is the original and that the local content is in the history.
 
-The file then shows as MatchedRevision with the new `MatchedRev`. This adds two versions to the file, and linked computers sync both changes. If the restore fails, the cmdlet stops with an error that gives the exact `Restore-DropboxRevision` command to run. The added version expires like any other version.
+The file then shows as MatchedRevision with the new `MatchedRev`. This adds two versions to the file, and linked computers sync both changes. If the upload call fails, the cmdlet reads the Dropbox file again before it reports anything: when the upload landed anyway (for example, the response was lost), it still restores the previous revision. Once an upload starts, the cmdlet finishes the restore even if you press Ctrl+C. If the restore fails, the cmdlet stops with an error that gives the exact `Restore-DropboxRevision` command to run. The added version expires like any other version.
 
 ## EXAMPLES
 
@@ -180,17 +180,17 @@ Accept wildcard characters: False
 
 ### -Path
 
-The local folder to check. It must not be a junction or symlink, and it must be outside the Dropbox sync folder.
+The local folder to check. Neither the folder nor any folder above it may be a junction or symlink, and it must be outside the Dropbox sync folder. Check one folder per run: each run writes one manifest, so the parameter does not take pipeline input.
 
 ```yaml
 Type: String
 Parameter Sets: (All)
-Aliases: FullName, LiteralPath
+Aliases: LiteralPath
 
 Required: True
 Position: 0
 Default value: None
-Accept pipeline input: True (ByPropertyName)
+Accept pipeline input: False
 Accept wildcard characters: False
 ```
 
@@ -246,7 +246,9 @@ This cmdlet supports the common parameters: -Debug, -ErrorAction, -ErrorVariable
 
 ## INPUTS
 
-### System.String
+### None
+
+You cannot pipe input to this cmdlet.
 
 ## OUTPUTS
 
