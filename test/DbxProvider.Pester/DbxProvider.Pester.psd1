@@ -6,7 +6,7 @@
     CompanyName       = 'Community'
     Copyright         = '(c) 2026 DbxProvider Contributors. All rights reserved.'
     Description       = 'Pester v5 test suite for the DbxProvider PowerShell module.'
-    PowerShellVersion = '7.4'
+    PowerShellVersion = '7.6'
     RequiredModules   = @(
         @{ ModuleName = 'Pester'; ModuleVersion = '5.5.0' }
     )

@@ -1,4 +1,4 @@
-#requires -Version 7.4
+#requires -Version 7.6
 <#
 .SYNOPSIS
     Build the DbxProvider metadata cache for an entire Dropbox account,
@@ -79,7 +79,7 @@
 [CmdletBinding()]
 param(
     [string]$DriveName = 'Dbx',
-    [string]$ModulePath = (Join-Path $PSScriptRoot 'src\DbxProvider\bin\Debug\net8.0\DbxProvider.psd1'),
+    [string]$ModulePath = (Join-Path $PSScriptRoot 'src\DbxProvider\bin\Debug\net10.0\DbxProvider.psd1'),
     [switch]$IncludeRevisions,
     [switch]$Rebuild,
     [string[]]$BigFoldersLast = @('.sync', 'ActiveBackupForGSuite', 'ActiveBackupForGoogleWorkspace', 'ActiveBackupForOffice365'),
