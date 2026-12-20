@@ -7,7 +7,6 @@
     Copyright = '(c) 2026 DbxProvider Contributors. All rights reserved.'
     Description = 'PowerShell provider and cmdlets for Dropbox API. Navigate your Dropbox as a drive, manage files, sharing, tags, revisions, and more.'
     PowerShellVersion = '7.6'
-    DotNetFrameworkVersion = '8.0'
     FormatsToProcess = @('DbxProvider.Format.ps1xml')
     FunctionsToExport = @()
     CmdletsToExport = @(

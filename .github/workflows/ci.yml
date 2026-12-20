@@ -29,7 +29,7 @@ jobs:
         # a .NET 10 PowerShell build and prepend it to PATH so every later step
         # (and any pwsh child processes) resolves to it.
         run: |
-          $version = '7.6.2'
+          $version = '7.6.11'
           $url = "https://github.com/PowerShell/PowerShell/releases/download/v$version/PowerShell-$version-win-x64.zip"
           $zip = Join-Path $env:RUNNER_TEMP "PowerShell-$version.zip"
           $dest = Join-Path $env:RUNNER_TEMP 'pwsh-7.6'
