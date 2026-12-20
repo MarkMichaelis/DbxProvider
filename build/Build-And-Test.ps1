@@ -1,4 +1,4 @@
-#requires -Version 7.4
+#requires -Version 7.6
 <#
 .SYNOPSIS
     Build the DbxProvider solution and run the C# functional + Pester test suites.
