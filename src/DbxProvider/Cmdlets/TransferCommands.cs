@@ -36,7 +36,7 @@ namespace DbxProvider.Cmdlets
             {
                 var source = string.IsNullOrEmpty(Rev)
                     ? Path
-                    : "rev:" + (Rev!.StartsWith("rev:", StringComparison.Ordinal) ? Rev.Substring(4) : Rev);
+                    : "rev:" + (Rev!.StartsWith("rev:", StringComparison.OrdinalIgnoreCase) ? Rev.Substring(4) : Rev);
                 var resolvedDest = GetUnresolvedProviderPathFromPSPath(Destination);
 
                 if (File.Exists(resolvedDest) && !Force)

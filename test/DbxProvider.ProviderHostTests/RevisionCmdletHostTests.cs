@@ -96,15 +96,17 @@ public class RevisionCmdletHostTests
         }
     }
 
-    [Fact]
-    public void Download_WithRevAlreadyPrefixed_IsNotDoublePrefixed()
+    [Theory]
+    [InlineData("rev:")]
+    [InlineData("REV:")]
+    public void Download_WithRevAlreadyPrefixed_IsNotDoublePrefixed(string prefix)
     {
         var dest = Path.Combine(Path.GetTempPath(), "dbx-rev-" + Guid.NewGuid().ToString("N") + ".jpg");
         try
         {
             Run(
                 f => f.FileBytes["rev:0123456789abc"] = new byte[] { 7 },
-                $"Invoke-DropboxDownload -Path '/A/b.jpg' -Rev 'rev:0123456789abc' -Destination '{dest}' | Out-Null");
+                $"Invoke-DropboxDownload -Path '/A/b.jpg' -Rev '{prefix}0123456789abc' -Destination '{dest}' | Out-Null");
 
             Assert.Equal(new byte[] { 7 }, File.ReadAllBytes(dest));
         }
