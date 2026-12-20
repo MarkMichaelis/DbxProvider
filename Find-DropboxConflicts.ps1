@@ -1,4 +1,4 @@
-#requires -Version 7.4
+#requires -Version 7.6
 <#
 .SYNOPSIS
     Find zero-byte "...'s conflicted copy..." files in a Dropbox account (via the
