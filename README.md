@@ -7,8 +7,8 @@ A comprehensive PowerShell module that exposes the full Dropbox API as a PowerSh
 
 ## Requirements
 
-- PowerShell 7.4+
-- .NET 8.0 SDK (for building)
+- PowerShell 7.6+ (runs on .NET 10)
+- .NET 10 SDK (for building)
 - A Dropbox account and access token or app key
 
 ## Building
