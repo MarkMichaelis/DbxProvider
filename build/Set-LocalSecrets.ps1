@@ -1,4 +1,4 @@
-#requires -Version 7.4
+#requires -Version 7.6
 <#
 .SYNOPSIS
     Interactively seed dotnet user-secrets for the DbxProvider functional tests.

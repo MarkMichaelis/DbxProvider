@@ -1,4 +1,4 @@
-#requires -Version 7.4
+#requires -Version 7.6
 <#
 .SYNOPSIS
     Compile PlatyPS markdown into the DbxProvider MAML help file and
