@@ -28,6 +28,9 @@ BeforeAll {
         if ($LASTEXITCODE -ne 0) { throw $text }
     }
 
+    # Not Get-Content -Raw: earlier tests can leave the session on a Dropbox drive, where -Raw does not exist.
+    function Read-Text([string] $Path) { [IO.File]::ReadAllText($Path) }
+
     function Expand-Package([string] $Path) {
         $folder = Join-Path $TestDrive ([guid]::NewGuid())
         [IO.Compression.ZipFile]::ExtractToDirectory($Path, $folder)
@@ -50,7 +53,7 @@ Describe 'Publish-FeedPackage.ps1' {
         Invoke-Pack '-ModulePath', (New-FakeModule 'FakeOne'), '-OutputPath', $script:Output
 
         $package = Expand-Package (Join-Path $script:Output 'FakeOne.1.2.3.nupkg')
-        $nuspec = [xml](Get-Content -Raw (Join-Path $package 'FakeOne.nuspec'))
+        $nuspec = [xml](Read-Text (Join-Path $package 'FakeOne.nuspec'))
         $nuspec.package.metadata.repository.url | Should -Be $script:RepositoryUrl
     }
 
@@ -61,7 +64,7 @@ Describe 'Publish-FeedPackage.ps1' {
         $package = Expand-Package (Join-Path $script:Output 'FakeOne.1.2.42.nupkg')
         $manifest = Join-Path $package 'FakeOne.psd1'
         (Import-PowerShellDataFile $manifest).ModuleVersion | Should -Be '1.2.42'
-        Get-Content -Raw $manifest | Should -Match '# Kept comment\.'
+        Read-Text $manifest | Should -Match '# Kept comment\.'
         (Import-PowerShellDataFile (Join-Path $module 'FakeOne.psd1')).ModuleVersion | Should -Be '1.2.3'
     }
 
@@ -69,7 +72,7 @@ Describe 'Publish-FeedPackage.ps1' {
         Invoke-Pack '-ModulePath', (New-FakeModule 'FakeTwo' "@('Not.Installed.Here')"), '-OutputPath', $script:Output
 
         $package = Expand-Package (Join-Path $script:Output 'FakeTwo.1.2.3.nupkg')
-        $nuspec = [xml](Get-Content -Raw (Join-Path $package 'FakeTwo.nuspec'))
+        $nuspec = [xml](Read-Text (Join-Path $package 'FakeTwo.nuspec'))
         $nuspec.package.metadata.dependencies.dependency.id | Should -Be 'Not.Installed.Here'
     }
 
