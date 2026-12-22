@@ -678,7 +678,7 @@ the sign-in that `Connect-Dropbox` saves, because they purge
 #    keeps opening your own account.
 dotnet build src\DbxProvider\DbxProvider.csproj -c Release
 Import-Module .\src\DbxProvider\bin\Release\net10.0\DbxProvider.dll
-Connect-Dropbox -AppKey <key> -AppSecret <secret> -DriveName DbxTest -NoSave
+Connect-Dropbox -AppKey <key> -AppSecret <secret> -Account <test email> -DriveName DbxTest -NoSave
 
 # 2. One-time: store the key, secret and token with `dotnet user-secrets`.
 pwsh ./build/Set-LocalSecrets.ps1

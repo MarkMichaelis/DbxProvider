@@ -57,4 +57,12 @@ $xunit = [DbxProvider.FunctionalTests.Infrastructure.TestSecrets]
     It 'the xUnit functional suite does not use the everyday sign-in' {
         $Resolved.XUnit | Should -BeNullOrEmpty
     }
+
+    It 'no build script reads the saved sign-in' {
+        # Build-And-Test.ps1 used to copy it into the DBX_* variables, which
+        # both suites trust first.
+        $buildScripts = Join-Path $PSScriptRoot '..\..\..\build\*.ps1'
+        Select-String -Path $buildScripts -Pattern 'CredentialStore\]::(Load|ResolveEntry|ListAccounts)' |
+            Should -BeNullOrEmpty
+    }
 }

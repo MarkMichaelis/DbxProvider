@@ -13,7 +13,7 @@ namespace DbxProvider.FunctionalTests.Infrastructure;
 ///   - Dropbox short-lived access tokens (sl.&lt;base64&gt;)
 ///   - CredentialStore-encoded values (dpapi:... / plain:...)
 ///   - Any AppKey / AppSecret / RefreshToken values currently configured for the
-///     test fixture (env vars, user-secrets, or CredentialStore) — catches the
+///     test fixture (env vars or user-secrets) — catches the
 ///     case of a developer pasting their own real values into a tracked file.
 /// </summary>
 public class SecretLeakTests
