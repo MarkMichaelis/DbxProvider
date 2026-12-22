@@ -21,6 +21,13 @@ BeforeAll {
         $folder
     }
 
+    # A clean process, as release.yml runs it. This suite removes its Dropbox drive before these tests, and
+    # PSResourceGet then fails to load in the suite's own session.
+    function Invoke-Pack([string[]] $Arguments) {
+        $text = & pwsh -NoProfile -NonInteractive -File $script:Script @Arguments 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0) { throw $text }
+    }
+
     function Expand-Package([string] $Path) {
         $folder = Join-Path $TestDrive ([guid]::NewGuid())
         [IO.Compression.ZipFile]::ExtractToDirectory($Path, $folder)
@@ -32,7 +39,7 @@ Describe 'Publish-FeedPackage.ps1' {
     BeforeEach { $script:Output = Join-Path $TestDrive ([guid]::NewGuid()) }
 
     It 'packs the module under its own name and version, with its files' {
-        & $script:Script -ModulePath (New-FakeModule 'FakeOne') -OutputPath $script:Output 6>$null
+        Invoke-Pack '-ModulePath', (New-FakeModule 'FakeOne'), '-OutputPath', $script:Output
 
         $package = Expand-Package (Join-Path $script:Output 'FakeOne.1.2.3.nupkg')
         Join-Path $package 'FakeOne.psm1' | Should -Exist
@@ -40,7 +47,7 @@ Describe 'Publish-FeedPackage.ps1' {
     }
 
     It 'names this repository in the package, so GitHub links the two' {
-        & $script:Script -ModulePath (New-FakeModule 'FakeOne') -OutputPath $script:Output 6>$null
+        Invoke-Pack '-ModulePath', (New-FakeModule 'FakeOne'), '-OutputPath', $script:Output
 
         $package = Expand-Package (Join-Path $script:Output 'FakeOne.1.2.3.nupkg')
         $nuspec = [xml](Get-Content -Raw (Join-Path $package 'FakeOne.nuspec'))
@@ -49,7 +56,7 @@ Describe 'Publish-FeedPackage.ps1' {
 
     It 'takes the build number as the patch, and leaves the source manifest alone' {
         $module = New-FakeModule 'FakeOne'
-        & $script:Script -ModulePath $module -OutputPath $script:Output -BuildNumber 42 6>$null
+        Invoke-Pack '-ModulePath', $module, '-OutputPath', $script:Output, '-BuildNumber', '42'
 
         $package = Expand-Package (Join-Path $script:Output 'FakeOne.1.2.42.nupkg')
         $manifest = Join-Path $package 'FakeOne.psd1'
@@ -59,7 +66,7 @@ Describe 'Publish-FeedPackage.ps1' {
     }
 
     It 'packs a module whose required module is not installed, and keeps the dependency' {
-        & $script:Script -ModulePath (New-FakeModule 'FakeTwo' "@('Not.Installed.Here')") -OutputPath $script:Output 6>$null
+        Invoke-Pack '-ModulePath', (New-FakeModule 'FakeTwo' "@('Not.Installed.Here')"), '-OutputPath', $script:Output
 
         $package = Expand-Package (Join-Path $script:Output 'FakeTwo.1.2.3.nupkg')
         $nuspec = [xml](Get-Content -Raw (Join-Path $package 'FakeTwo.nuspec'))
@@ -68,13 +75,13 @@ Describe 'Publish-FeedPackage.ps1' {
 
     It 'refuses a folder without a manifest' {
         $empty = (New-Item -ItemType Directory -Path (Join-Path $TestDrive ([guid]::NewGuid()))).FullName
-        { & $script:Script -ModulePath $empty -OutputPath $script:Output } | Should -Throw '*0 .psd1 files*'
+        { Invoke-Pack '-ModulePath', $empty, '-OutputPath', $script:Output } | Should -Throw '*0 .psd1 files*'
     }
 
     It 'is twice-runnable: a second run replaces the package' {
         $module = New-FakeModule 'FakeOne'
-        & $script:Script -ModulePath $module -OutputPath $script:Output 6>$null
-        { & $script:Script -ModulePath $module -OutputPath $script:Output 6>$null } | Should -Not -Throw
+        Invoke-Pack '-ModulePath', $module, '-OutputPath', $script:Output
+        { Invoke-Pack '-ModulePath', $module, '-OutputPath', $script:Output } | Should -Not -Throw
         @(Get-ChildItem -LiteralPath $script:Output).Name | Should -Be 'FakeOne.1.2.3.nupkg'
     }
 }
