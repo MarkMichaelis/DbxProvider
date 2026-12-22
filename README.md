@@ -675,7 +675,8 @@ the sign-in that `Connect-Dropbox` saves, because they purge
 ```powershell
 # 1. One-time: get a refresh token for the test account. -NoSave prints the
 #    token and keeps the test account out of your saved sign-ins, so `Dbx:`
-#    keeps opening your own account.
+#    keeps opening your own account. Before you store the token, check that
+#    the "Connected to Dropbox as ..." line shows the test account's email.
 dotnet build src\DbxProvider\DbxProvider.csproj -c Release
 Import-Module .\src\DbxProvider\bin\Release\net10.0\DbxProvider.dll
 Connect-Dropbox -AppKey <key> -AppSecret <secret> -Account <test email> -DriveName DbxTest -NoSave
