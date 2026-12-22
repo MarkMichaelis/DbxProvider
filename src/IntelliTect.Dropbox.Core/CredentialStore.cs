@@ -280,12 +280,12 @@ namespace IntelliTect.Dropbox
                 file.Accounts.TryGetValue(targetKey, out existing);
 
                 // If a pre-auth "default" entry exists and we just learned its accountId,
-                // adopt its values and remove the placeholder. An entry for another
-                // app is a different sign-in, so leave it alone.
+                // adopt its values and remove the placeholder. A completed
+                // sign-in through another app is a different one, so leave it alone.
                 if (existing == null &&
                     file.Accounts.TryGetValue(CredentialStoreConstants.PreAuthKey, out var preAuth) &&
                     string.IsNullOrEmpty(preAuth.AccountId) &&
-                    !IsOtherApp(updates, preAuth))
+                    (string.IsNullOrEmpty(preAuth.RefreshToken) || !IsOtherApp(updates, preAuth)))
                 {
                     existing = preAuth;
                     file.Accounts.Remove(CredentialStoreConstants.PreAuthKey);

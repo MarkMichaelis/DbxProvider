@@ -297,4 +297,20 @@ public class CredentialStoreMultiAccountTests : IDisposable
         Assert.Equal("token-a", CredentialStore.LoadAccount("default")!.RefreshToken);
         Assert.Equal("token-b", CredentialStore.LoadAccount("dbid:bbb")!.RefreshToken);
     }
+
+    [Fact]
+    public void SaveAccount_WhenTheUnidentifiedEntryNeverSignedIn_ReplacesItAsTheDefault()
+    {
+        CredentialStore.SaveAccount(new StoredAccount { AppKey = "typo", AppSecret = "typo-secret" });
+
+        CredentialStore.SaveAccount(new StoredAccount
+        {
+            AccountId = "dbid:aaa", AppKey = "app-a", RefreshToken = "token-a"
+        });
+
+        var entry = Assert.Single(CredentialStore.ListAccounts());
+        Assert.Equal("dbid:aaa", entry.Key);
+        Assert.True(entry.IsDefault);
+        Assert.Null(entry.Account.AppSecret);
+    }
 }
