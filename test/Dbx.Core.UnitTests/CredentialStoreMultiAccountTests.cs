@@ -249,7 +249,7 @@ public class CredentialStoreMultiAccountTests : IDisposable
     }
 
     [Fact]
-    public void SaveAccount_ForAnotherApp_DropsThePreviousAppsSecretAndToken()
+    public void SaveAccount_NewSignInThroughAnotherApp_DropsThePreviousAppsSecret()
     {
         CredentialStore.SaveAccount(new StoredAccount
         {
@@ -265,5 +265,36 @@ public class CredentialStoreMultiAccountTests : IDisposable
         Assert.Equal("app-b", loaded.AppKey);
         Assert.Null(loaded.AppSecret);
         Assert.Equal("token-b", loaded.RefreshToken);
+    }
+
+    [Fact]
+    public void SaveAccount_CorrectingOnlyTheAppKey_KeepsTheSecretAndToken()
+    {
+        CredentialStore.SaveAccount(new StoredAccount
+        {
+            AccountId = "dbid:aaa", AppKey = "typo", AppSecret = "secret", RefreshToken = "token"
+        });
+
+        CredentialStore.SaveAccount(new StoredAccount { AccountId = "dbid:aaa", AppKey = "app-a" });
+
+        var loaded = CredentialStore.LoadAccount("dbid:aaa")!;
+        Assert.Equal("app-a", loaded.AppKey);
+        Assert.Equal("secret", loaded.AppSecret);
+        Assert.Equal("token", loaded.RefreshToken);
+    }
+
+    [Fact]
+    public void SaveAccount_WhenTheUnidentifiedEntryIsForAnotherApp_KeepsThatEntry()
+    {
+        CredentialStore.SaveAccount(new StoredAccount { AppKey = "app-a", RefreshToken = "token-a" });
+
+        CredentialStore.SaveAccount(new StoredAccount
+        {
+            AccountId = "dbid:bbb", AppKey = "app-b", RefreshToken = "token-b"
+        });
+
+        Assert.Equal(2, CredentialStore.ListAccounts().Count);
+        Assert.Equal("token-a", CredentialStore.LoadAccount("default")!.RefreshToken);
+        Assert.Equal("token-b", CredentialStore.LoadAccount("dbid:bbb")!.RefreshToken);
     }
 }

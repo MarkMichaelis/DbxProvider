@@ -280,10 +280,12 @@ namespace IntelliTect.Dropbox
                 file.Accounts.TryGetValue(targetKey, out existing);
 
                 // If a pre-auth "default" entry exists and we just learned its accountId,
-                // adopt its values and remove the placeholder.
+                // adopt its values and remove the placeholder. An entry for another
+                // app is a different sign-in, so leave it alone.
                 if (existing == null &&
                     file.Accounts.TryGetValue(CredentialStoreConstants.PreAuthKey, out var preAuth) &&
-                    string.IsNullOrEmpty(preAuth.AccountId))
+                    string.IsNullOrEmpty(preAuth.AccountId) &&
+                    !IsOtherApp(updates, preAuth))
                 {
                     existing = preAuth;
                     file.Accounts.Remove(CredentialStoreConstants.PreAuthKey);
@@ -301,16 +303,14 @@ namespace IntelliTect.Dropbox
                 file.Accounts.TryGetValue(targetKey, out existing);
             }
 
-            // A secret and refresh token belong to the app that issued them, so
-            // don't carry them over when the entry moves to another app.
-            var sameApp = updates.AppKey == null || existing?.AppKey == null ||
-                          string.Equals(updates.AppKey, existing.AppKey, StringComparison.Ordinal);
+            // A new sign-in through another app must not keep the old app's secret.
+            var keepSecret = string.IsNullOrEmpty(updates.RefreshToken) || !IsOtherApp(updates, existing);
 
             var merged = new StoredAccount
             {
                 AppKey = updates.AppKey ?? existing?.AppKey,
-                AppSecret = EncryptIfPlain(updates.AppSecret) ?? (sameApp ? existing?.AppSecret : null),
-                RefreshToken = EncryptIfPlain(updates.RefreshToken) ?? (sameApp ? existing?.RefreshToken : null),
+                AppSecret = EncryptIfPlain(updates.AppSecret) ?? (keepSecret ? existing?.AppSecret : null),
+                RefreshToken = EncryptIfPlain(updates.RefreshToken) ?? existing?.RefreshToken,
                 AccountId = updates.AccountId ?? existing?.AccountId,
                 Email = updates.Email ?? existing?.Email,
                 DisplayName = updates.DisplayName ?? existing?.DisplayName,
@@ -534,6 +534,10 @@ namespace IntelliTect.Dropbox
             }
             return file.Accounts.Keys.FirstOrDefault();
         }
+
+        private static bool IsOtherApp(StoredAccount updates, StoredAccount? existing)
+            => !string.IsNullOrEmpty(updates.AppKey) && !string.IsNullOrEmpty(existing?.AppKey) &&
+               !string.Equals(updates.AppKey, existing!.AppKey, StringComparison.Ordinal);
 
         private static string LocalPart(string email)
         {
