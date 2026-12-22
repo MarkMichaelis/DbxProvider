@@ -128,6 +128,8 @@ namespace DbxProvider.Cmdlets
                         return;
                     }
 
+                    saved = SelectReusableSignIn(saved, AppKey);
+
                     appKey ??= saved?.Account.AppKey;
                     appSecret ??= saved?.Account.AppSecret;
                     refreshToken ??= saved?.Account.RefreshToken;
@@ -250,7 +252,7 @@ namespace DbxProvider.Cmdlets
                     WriteVerbose($"Could not register '{effectiveDriveName}:' shortcut function: {ex.Message}");
                 }
 
-                Host.UI.WriteLine($"Connected to Dropbox as {account.DisplayName}. Use '{effectiveDriveName}:' to navigate.");
+                Host.UI.WriteLine(FormatConnectedMessage(account.DisplayName, account.Email, effectiveDriveName));
                 if (obtainedNewRefreshToken && NoSave.IsPresent && !string.IsNullOrEmpty(refreshToken))
                 {
                     Host.UI.WriteLine($"Refresh token (save for future use): {refreshToken}");
@@ -345,6 +347,25 @@ namespace DbxProvider.Cmdlets
                 try { monitor.Wait(TimeSpan.FromSeconds(1)); } catch { /* best-effort */ }
             }
         }
+
+        /// <summary>
+        /// The saved sign-in to reuse, or null when a new sign-in is needed. A
+        /// refresh token works only with the app that issued it, so a different
+        /// -AppKey means the saved (usually default) account must not be reused.
+        /// </summary>
+        internal static StoredAccountEntry? SelectReusableSignIn(StoredAccountEntry? saved, string? appKey)
+            => string.IsNullOrEmpty(appKey)
+               || string.IsNullOrEmpty(saved?.Account.AppKey)
+               || string.Equals(saved.Account.AppKey, appKey, StringComparison.Ordinal)
+                ? saved
+                : null;
+
+        /// <summary>
+        /// The confirmation line. It includes the email because several accounts
+        /// can share one display name.
+        /// </summary>
+        internal static string FormatConnectedMessage(string displayName, string email, string driveName)
+            => $"Connected to Dropbox as {displayName} ({email}). Use '{driveName}:' to navigate.";
 
         /// <summary>
         /// Whether to sign in by pasting a code rather than through the browser's

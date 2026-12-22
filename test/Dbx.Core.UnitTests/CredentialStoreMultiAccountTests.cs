@@ -247,4 +247,23 @@ public class CredentialStoreMultiAccountTests : IDisposable
         Assert.Equal("owner@example.com", entries[0].Account.Email);
         Assert.True(entries[0].IsDefault);
     }
+
+    [Fact]
+    public void SaveAccount_ForAnotherApp_DropsThePreviousAppsSecretAndToken()
+    {
+        CredentialStore.SaveAccount(new StoredAccount
+        {
+            AccountId = "dbid:aaa", AppKey = "app-a", AppSecret = "secret-a", RefreshToken = "token-a"
+        });
+
+        CredentialStore.SaveAccount(new StoredAccount
+        {
+            AccountId = "dbid:aaa", AppKey = "app-b", RefreshToken = "token-b"
+        });
+
+        var loaded = CredentialStore.LoadAccount("dbid:aaa")!;
+        Assert.Equal("app-b", loaded.AppKey);
+        Assert.Null(loaded.AppSecret);
+        Assert.Equal("token-b", loaded.RefreshToken);
+    }
 }
