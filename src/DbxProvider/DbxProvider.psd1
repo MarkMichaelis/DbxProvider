@@ -73,8 +73,7 @@
     PrivateData = @{
         PSData = @{
             Tags = @('Dropbox', 'Provider', 'CloudStorage', 'FileSystem', 'PSProvider')
-            LicenseUri = ''
-            ProjectUri = ''
+            ProjectUri = 'https://github.com/MarkMichaelis/DbxProvider'
             ReleaseNotes = '1.1.0: Connect-Dropbox explains why its redirect port cannot be used and falls back to signing in by pasting a code; new -PasteCode switch, chosen automatically over SSH.'
         }
     }
