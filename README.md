@@ -264,6 +264,10 @@ pass `-AppKey` explicitly), but while the app is in **Development** mode
 only the app owner's Dropbox account can authorize it, which is why the
 wizard registers a fresh app per user by default.
 
+`Connect-Dropbox` without `-Account` opens the default account. The first
+account you save becomes the default, and it stays the default until you
+change it with `-SetDefault`.
+
 Manage saved accounts:
 
 ```powershell
@@ -664,28 +668,23 @@ then for post-mortem inspection).
 
 ### Running locally
 
-The simplest path is to authenticate once with the normal `Connect-Dropbox`
-cmdlet — it already runs OAuth + PKCE and persists `AppKey`, `AppSecret`,
-and `RefreshToken` to the encrypted credential store. The test fixtures pick
-those up automatically:
+The suites need a Dropbox account that is set up for testing. They never use
+the sign-in that `Connect-Dropbox` saves, because they purge
+`/DbxProviderTests/`.
 
 ```powershell
-# 1. One-time: build the module and authenticate. This populates
-#    %LOCALAPPDATA%\DbxProvider\credentials.json (DPAPI-encrypted on Windows).
+# 1. One-time: get a refresh token for the test account. -NoSave prints the
+#    token and keeps the test account out of your saved sign-ins, so `Dbx:`
+#    keeps opening your own account.
 dotnet build src\DbxProvider\DbxProvider.csproj -c Release
 Import-Module .\src\DbxProvider\bin\Release\net10.0\DbxProvider.dll
-Connect-Dropbox -AppKey <key> -AppSecret <secret>
+Connect-Dropbox -AppKey <key> -AppSecret <secret> -DriveName DbxTest -NoSave
 
-# 2. Build + run both test suites (same entry point CI uses).
-pwsh ./build/Build-And-Test.ps1
-```
-
-If you prefer to avoid the encrypted credential store — for example to run
-multiple distinct test accounts on one machine, or to mirror exactly how
-CI sees its secrets — use `dotnet user-secrets` instead:
-
-```powershell
+# 2. One-time: store the key, secret and token with `dotnet user-secrets`.
 pwsh ./build/Set-LocalSecrets.ps1
+
+# 3. Build + run both test suites (same entry point CI uses).
+pwsh ./build/Build-And-Test.ps1
 ```
 
 `Build-And-Test.ps1` accepts `-Configuration`, `-SkipFunctional`,
@@ -694,8 +693,7 @@ functional suite using small in-memory streams (~5 s) and no longer requires
 any opt-in env var.
 
 Credential resolution order in both test suites:
-**environment variables → `dotnet user-secrets` → `CredentialStore` (the file
-written by `Connect-Dropbox`)**.
+**environment variables → `dotnet user-secrets`**.
 
 ### Required GitHub Secrets
 

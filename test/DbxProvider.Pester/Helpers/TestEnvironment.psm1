@@ -50,29 +50,8 @@ function Get-DbxTestSecrets {
         }
     }
 
-    $needMore = -not $secrets.AppKey -or -not $secrets.AppSecret -or -not $secrets.RefreshToken
-    if ($needMore) {
-        try {
-            if (-not ('IntelliTect.Dropbox.CredentialStore' -as [type])) {
-                if (Test-Path $script:ModuleDllPath) {
-                    Import-DbxProviderModule
-                }
-            }
-            $storeType = 'IntelliTect.Dropbox.CredentialStore' -as [type]
-            if ($storeType) {
-                $stored = $storeType::Load()
-                if ($stored) {
-                    if (-not $secrets.AppKey)       { $secrets.AppKey       = $stored.AppKey }
-                    if (-not $secrets.AppSecret)    { $secrets.AppSecret    = $stored.AppSecret }
-                    if (-not $secrets.RefreshToken) { $secrets.RefreshToken = $stored.RefreshToken }
-                }
-            }
-        }
-        catch {
-            Write-Verbose "Could not read CredentialStore: $_"
-        }
-    }
-
+    # Deliberately no fallback to the sign-in saved by Connect-Dropbox: the
+    # suites create and purge /DbxProviderTests in whatever account they get.
     $script:CachedSecrets = [pscustomobject]$secrets
     return $script:CachedSecrets
 }

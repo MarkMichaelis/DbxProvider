@@ -14,9 +14,8 @@
     Fixtures are idempotent: re-running the script is safe and leaves existing
     files unchanged.
 
-    Credentials are resolved by Get-DbxTestSecrets (env vars, dotnet
-    user-secrets, or the shared CredentialStore) - the same chain the test
-    suite uses.
+    Credentials are resolved by Get-DbxTestSecrets (env vars or
+    dotnet user-secrets) - the same chain the test suite uses.
 
 .EXAMPLE
     pwsh -File build/Seed-DbxTestFixtures.ps1
@@ -34,7 +33,7 @@ Import-Module (Join-Path $repoRoot 'test\DbxProvider.Pester\Helpers\TestEnvironm
 
 $secrets = Get-DbxTestSecrets
 if (-not $secrets.RefreshToken -or -not $secrets.AppKey) {
-    throw 'Dropbox credentials not found. Set DBX_APP_KEY / DBX_APP_SECRET / DBX_REFRESH_TOKEN, or run Connect-Dropbox once.'
+    throw 'Dropbox credentials not found. Set DBX_APP_KEY / DBX_APP_SECRET / DBX_REFRESH_TOKEN, or run build/Set-LocalSecrets.ps1.'
 }
 
 Import-Module (Get-DbxProviderModulePath) -Force -DisableNameChecking -Global

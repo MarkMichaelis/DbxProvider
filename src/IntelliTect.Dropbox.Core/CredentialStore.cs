@@ -301,11 +301,16 @@ namespace IntelliTect.Dropbox
                 file.Accounts.TryGetValue(targetKey, out existing);
             }
 
+            // A secret and refresh token belong to the app that issued them, so
+            // don't carry them over when the entry moves to another app.
+            var sameApp = updates.AppKey == null || existing?.AppKey == null ||
+                          string.Equals(updates.AppKey, existing.AppKey, StringComparison.Ordinal);
+
             var merged = new StoredAccount
             {
                 AppKey = updates.AppKey ?? existing?.AppKey,
-                AppSecret = EncryptIfPlain(updates.AppSecret) ?? existing?.AppSecret,
-                RefreshToken = EncryptIfPlain(updates.RefreshToken) ?? existing?.RefreshToken,
+                AppSecret = EncryptIfPlain(updates.AppSecret) ?? (sameApp ? existing?.AppSecret : null),
+                RefreshToken = EncryptIfPlain(updates.RefreshToken) ?? (sameApp ? existing?.RefreshToken : null),
                 AccountId = updates.AccountId ?? existing?.AccountId,
                 Email = updates.Email ?? existing?.Email,
                 DisplayName = updates.DisplayName ?? existing?.DisplayName,

@@ -63,39 +63,6 @@ function Test-DropboxSecretsConfigured {
         } catch { }
     }
 
-    if (Test-Path $moduleDll) {
-        # NOTE: do NOT Add-Type the module DLL here - that locks
-        # bin\Release\net10.0\DbxProvider.dll for the lifetime of this
-        # pwsh process and breaks every subsequent `dotnet build`.
-        # Run the credential probe in a child pwsh so the DLL is
-        # released as soon as the child exits.
-        try {
-            $probe = @'
-param([string]$Dll)
-try {
-    Add-Type -Path $Dll -ErrorAction Stop
-    $stored = [IntelliTect.Dropbox.CredentialStore]::Load()
-    if ($stored -and $stored.AppKey -and $stored.AppSecret -and $stored.RefreshToken) {
-        [pscustomobject]@{ Ok = $true; Path = [IntelliTect.Dropbox.CredentialStore]::CredentialFilePath } | ConvertTo-Json -Compress
-    }
-} catch { }
-'@
-            $probeScript = Join-Path ([System.IO.Path]::GetTempPath()) ("dbx-credprobe-" + [guid]::NewGuid().ToString('N') + ".ps1")
-            Set-Content -LiteralPath $probeScript -Value $probe -Encoding UTF8
-            try {
-                $out = & pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $probeScript -Dll $moduleDll 2>$null
-            } finally {
-                Remove-Item -LiteralPath $probeScript -Force -ErrorAction SilentlyContinue
-            }
-            if ($out) {
-                $info = ($out -join "`n").Trim() | ConvertFrom-Json -ErrorAction Stop
-                if ($info.Ok) {
-                    return @{ Source = "CredentialStore ($($info.Path))"; Ok = $true }
-                }
-            }
-        } catch { }
-    }
-
     return @{ Source = $null; Ok = $false }
 }
 
@@ -112,17 +79,14 @@ function Show-MissingSecretsHelp {
     Write-Host ''
     Write-Host 'Pick ONE of the following to provide credentials:' -ForegroundColor Cyan
     Write-Host ''
-    Write-Host '  [1] Easiest -- authenticate once with Connect-Dropbox:' -ForegroundColor Cyan
-    Write-Host '        dotnet build src\DbxProvider\DbxProvider.csproj -c Release'
-    Write-Host '        Import-Module .\src\DbxProvider\bin\Release\net10.0\DbxProvider.dll'
-    Write-Host '        Connect-Dropbox -AppKey <key> -AppSecret <secret>'
-    Write-Host '      (Saves to %LOCALAPPDATA%\DbxProvider\credentials.json, DPAPI-encrypted.)'
-    Write-Host ''
-    Write-Host '  [2] dotnet user-secrets (mirrors how CI sees its secrets):' -ForegroundColor Cyan
+    Write-Host '  [1] dotnet user-secrets (mirrors how CI sees its secrets):' -ForegroundColor Cyan
     Write-Host '        pwsh ./build/Set-LocalSecrets.ps1'
     Write-Host ''
-    Write-Host '  [3] Environment variables (one-off shell):' -ForegroundColor Cyan
+    Write-Host '  [2] Environment variables (one-off shell):' -ForegroundColor Cyan
     Write-Host '        $env:DBX_APP_KEY="..."; $env:DBX_APP_SECRET="..."; $env:DBX_REFRESH_TOKEN="..."'
+    Write-Host ''
+    Write-Host 'A sign-in saved by Connect-Dropbox is never used: the tests purge' -ForegroundColor Yellow
+    Write-Host '/DbxProviderTests, so they need an account set up for testing.' -ForegroundColor Yellow
     Write-Host ''
     Write-Host 'Then re-run:  pwsh ./build/Build-And-Test.ps1' -ForegroundColor Cyan
     Write-Host ''
@@ -188,15 +152,10 @@ try {
     # ------------------------------------------------------------------
     # Credential preservation (defense-in-depth):
     #
-    # 1. Hoist credentials into process env vars so the test runs see them
-    #    even if any test deletes or rewrites the credentials file
-    #    mid-run. Both the xUnit suite and TestEnvironment.psm1 prefer
-    #    env vars over CredentialStore, so this also makes credentials
-    #    survive any in-test $env:LOCALAPPDATA redirect.
-    # 2. Back up the on-disk credentials file before tests run and
-    #    restore it from the backup if it was deleted, modified, or
-    #    moved by a misbehaving test. The restore runs in a finally
-    #    block so it covers Ctrl-C and unhandled exceptions.
+    # The tests never use the developer's saved sign-in. Back up that file
+    # before tests run and restore it if a misbehaving test deleted,
+    # modified, or moved it. The restore runs in a finally block so it
+    # covers Ctrl-C and unhandled exceptions.
     # ------------------------------------------------------------------
     $script:CredBackupPath  = $null
     $script:CredOriginalPath = $null
@@ -206,19 +165,12 @@ try {
             # process - that locks bin\Release\net10.0\DbxProvider.dll for
             # the lifetime of the session and breaks every subsequent
             # `dotnet build` (MSB3027 "file is locked by PowerShell 7").
-            # Instead, shell out to a child pwsh process for the one-shot
-            # credential read; the child exits and releases the DLL.
+            # Instead, shell out to a child pwsh process to find the
+            # credentials path; the child exits and releases the DLL.
             $loadScript = @'
 param([string]$Dll)
 Add-Type -Path $Dll -ErrorAction Stop
-$stored = [IntelliTect.Dropbox.CredentialStore]::Load()
-$path   = [IntelliTect.Dropbox.CredentialStore]::CredentialFilePath
-[pscustomobject]@{
-    AppKey       = if ($stored) { $stored.AppKey }       else { $null }
-    AppSecret    = if ($stored) { $stored.AppSecret }    else { $null }
-    RefreshToken = if ($stored) { $stored.RefreshToken } else { $null }
-    Path         = $path
-} | ConvertTo-Json -Compress
+[pscustomobject]@{ Path = [IntelliTect.Dropbox.CredentialStore]::CredentialFilePath } | ConvertTo-Json -Compress
 '@
             $tempScript = Join-Path ([System.IO.Path]::GetTempPath()) ("dbx-credload-" + [guid]::NewGuid().ToString('N') + ".ps1")
             Set-Content -LiteralPath $tempScript -Value $loadScript -Encoding UTF8
@@ -229,9 +181,6 @@ $path   = [IntelliTect.Dropbox.CredentialStore]::CredentialFilePath
             }
             if ($json) {
                 $stored = $json | ConvertFrom-Json
-                if (-not $env:DBX_APP_KEY       -and $stored.AppKey)       { $env:DBX_APP_KEY       = $stored.AppKey }
-                if (-not $env:DBX_APP_SECRET    -and $stored.AppSecret)    { $env:DBX_APP_SECRET    = $stored.AppSecret }
-                if (-not $env:DBX_REFRESH_TOKEN -and $stored.RefreshToken) { $env:DBX_REFRESH_TOKEN = $stored.RefreshToken }
                 $script:CredOriginalPath = $stored.Path
                 if ($script:CredOriginalPath -and (Test-Path -LiteralPath $script:CredOriginalPath)) {
                     $script:CredBackupPath = Join-Path ([System.IO.Path]::GetTempPath()) ("dbxprovider-credbak-" + [guid]::NewGuid().ToString('N') + ".bin")
