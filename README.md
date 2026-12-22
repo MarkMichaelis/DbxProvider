@@ -87,6 +87,11 @@ Import-Module DbxProvider
 (Get-Module DbxProvider).Path   # confirm it loaded from the install path
 ```
 
+Each release is also published to the MarkMichaelis GitHub Packages feed
+(`.github/workflows/release.yml`). The `PSModules` package in
+[ScoopBucket](https://github.com/MarkMichaelis/ScoopBucket) installs and updates
+it from there. Reading the feed needs a GitHub token with `read:packages`.
+
 Other useful switches on `Install-Module.ps1`:
 
 - `-Scope AllUsers` — machine-wide install (requires admin).

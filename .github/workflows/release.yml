@@ -1,15 +1,19 @@
 name: Release
 
-# Publishes the DbxProvider PowerShell module as a GitHub release when a tag of
-# the form `v*` is pushed (e.g. v1.0.0). The tag must match ModuleVersion in
+# Publishes the DbxProvider PowerShell module as a GitHub release, and to the
+# MarkMichaelis GitHub Packages feed (#127), when a tag of the form `v*` is
+# pushed (e.g. v1.0.0). The tag must match ModuleVersion in
 # src/DbxProvider/DbxProvider.psd1; bump that first, then tag.
 #
 # The release asset is DbxProvider-<version>.zip: the contents of the module's
 # version folder, laid out exactly as build/Install-Module.ps1 installs it.
 # Extract it to <Modules>\DbxProvider\<version> and `Import-Module DbxProvider`.
 #
-# A manual run (workflow_dispatch) builds and uploads the zip as a workflow
-# artifact only -- a dry run that creates no release.
+# The feed package holds the same files under the same version. The ScoopBucket
+# PSModules package installs it from there.
+#
+# A manual run (workflow_dispatch) builds and packs, and uploads the zip as a
+# workflow artifact only -- a dry run that publishes nothing.
 on:
   push:
     tags:
@@ -19,6 +23,7 @@ on:
 permissions:
   contents: write
   actions: read   # gh run list, for the green-CI check
+  packages: write # the GitHub Packages feed
 
 jobs:
   release:
@@ -90,6 +95,11 @@ jobs:
           $zip = Join-Path $env:RUNNER_TEMP 'DbxProvider-${{ steps.version.outputs.version }}.zip'
           Compress-Archive -Path (Join-Path $moduleDir '*') -DestinationPath $zip -Force
           "ZIP_PATH=$zip" >> $env:GITHUB_ENV
+          "MODULE_DIR=$moduleDir" >> $env:GITHUB_ENV
+
+      # Before anything is published, so a packing error stops the release.
+      - name: Pack the feed package
+        run: ./build/Publish-FeedPackage.ps1 -ModulePath $env:MODULE_DIR -OutputPath (Join-Path $env:RUNNER_TEMP 'packages')
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -113,3 +123,9 @@ jobs:
               --generate-notes
           }
           if ($LASTEXITCODE -ne 0) { throw "Publishing the release failed (exit $LASTEXITCODE)." }
+
+      - name: Publish to the GitHub Packages feed
+        if: github.ref_type == 'tag'
+        env:
+          NUGET_API_KEY: ${{ secrets.GITHUB_TOKEN }}
+        run: ./build/Publish-FeedPackage.ps1 -ModulePath $env:MODULE_DIR -OutputPath (Join-Path $env:RUNNER_TEMP 'packages') -ApiKey $env:NUGET_API_KEY
