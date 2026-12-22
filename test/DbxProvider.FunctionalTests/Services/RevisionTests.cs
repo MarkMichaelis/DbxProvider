@@ -61,7 +61,9 @@ public class RevisionTests
             var byId = await svc.ListRevisionsAsync(after, 100, RevisionListMode.Id);
             Assert.True(byId.Count >= 2, $"id mode returned {byId.Count} revisions");
 
-            var oldest = byId.OrderBy(r => r.ServerModified).First();
+            // ServerModified has one-second precision, so both uploads can carry the same time.
+            // Dropbox lists the newest first: reverse, so that a tie resolves to the older revision.
+            var oldest = Enumerable.Reverse(byId).OrderBy(r => r.ServerModified).First();
             var bytes = await svc.DownloadBytesAsync("rev:" + oldest.Rev);
             Assert.Equal("v1", Encoding.UTF8.GetString(bytes));
 
