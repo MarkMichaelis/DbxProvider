@@ -661,10 +661,14 @@ probing every Ns…") and cancellation semantics.
 
 DbxProvider ships with two test suites that run against the **real** Dropbox
 API: a C# xUnit functional suite (`test\DbxProvider.FunctionalTests`) and a
-Pester suite (`test\DbxProvider.Pester`). All tests isolate writes to
+Pester suite (`test\DbxProvider.Pester`). Most tests isolate writes to
 `/DbxProviderTests/` on the live account, and that folder is purged at the
 **start** of each run (artifacts from the previous run remain visible until
 then for post-mortem inspection).
+
+`LocalCopy.Live.Tests.ps1` is different: it works in its own new folder under
+`/Temp/` and deletes only that folder at the end, so it never touches other
+files and can run at the same time as another run.
 
 ### Running locally
 
