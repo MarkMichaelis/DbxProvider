@@ -34,28 +34,42 @@ BeforeAll {
         $path
     }
 
+    # Every Dropbox path in this file comes from here, so none can leave this run's folder.
+    function Get-RemotePath($Case, [string]$Name) {
+        if ($Case.Remote -notmatch '^/Temp/DbxProviderTests-[0-9a-f]{32}/[a-z-]+$' -or -not $Name) {
+            throw "Not a path in this run's test folder: '$($Case.Remote)/$Name'."
+        }
+        "$($Case.Remote)/$Name"
+    }
+
     # Uploads $Text as the current version and returns the Dropbox file.
     function Set-RemoteText($Case, [string]$Name, [string]$Text) {
         $source = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
         [IO.File]::WriteAllText($source, $Text)
-        Invoke-DropboxUpload -Source $source -DropboxPath "$($Case.Remote)/$Name" -DriveName DbxTest -ErrorAction Stop
+        Invoke-DropboxUpload -Source $source -DropboxPath (Get-RemotePath $Case $Name) -DriveName DbxTest -ErrorAction Stop
     }
 
     # Reads the current version, or the version $Rev, straight from Dropbox.
     function Get-RemoteText($Case, [string]$Name, [string]$Rev) {
         $target = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
         $version = if ($Rev) { @{ Rev = $Rev } } else { @{} }
-        Invoke-DropboxDownload -Path "$($Case.Remote)/$Name" -Destination $target -DriveName DbxTest -ErrorAction Stop @version | Out-Null
+        Invoke-DropboxDownload -Path (Get-RemotePath $Case $Name) -Destination $target -DriveName DbxTest -ErrorAction Stop @version | Out-Null
         [IO.File]::ReadAllText($target)
     }
 
+    function Add-VersionFrom($Case, [string]$Name, [string]$Rev) {
+        # Dropbox dates versions to the second; a gap keeps their order certain.
+        Start-Sleep -Milliseconds 1100
+        Restore-DropboxRevision -Path (Get-RemotePath $Case $Name) -Rev $Rev -DriveName DbxTest -Confirm:$false -ErrorAction Stop | Out-Null
+    }
+
     function Remove-Remote($Case, [string]$Name) {
-        Remove-Item -LiteralPath ('DbxTest:' + "$($Case.Remote)/$Name".Replace('/', '\')) -Confirm:$false -ErrorAction Stop
+        Remove-Item -LiteralPath ('DbxTest:' + (Get-RemotePath $Case $Name).Replace('/', '\')) -Confirm:$false -ErrorAction Stop
     }
 
     # Text of every version, newest first.
     function Get-RemoteHistory($Case, [string]$Name) {
-        Get-DropboxRevision -Path "$($Case.Remote)/$Name" -DriveName DbxTest -ErrorAction Stop |
+        Get-DropboxRevision -Path (Get-RemotePath $Case $Name) -DriveName DbxTest -ErrorAction Stop |
             ForEach-Object { Get-RemoteText $Case $Name $_.Rev }
     }
 
@@ -89,10 +103,10 @@ Describe 'Restore-DropboxRevision with a version of another file' -Skip:(-not $H
         Set-RemoteText $case 'target.txt' 'target' | Out-Null
         $source = Set-RemoteText $case 'source.txt' 'source'
 
-        Restore-DropboxRevision -Path "$($case.Remote)/target.txt" -Rev $source.Rev -DriveName DbxTest -Confirm:$false -ErrorAction Stop | Out-Null
+        Add-VersionFrom $case 'target.txt' $source.Rev
 
         Get-RemoteHistory $case 'target.txt' | Should -Be @('source', 'target')
-        (Get-DropboxRevision -Path "$($case.Remote)/source.txt" -DriveName DbxTest).Rev | Should -Be $source.Rev
+        (Get-DropboxRevision -Path (Get-RemotePath $case 'source.txt') -DriveName DbxTest).Rev | Should -Be $source.Rev
         Get-RemoteText $case 'source.txt' | Should -Be 'source'
     }
 
@@ -104,12 +118,12 @@ Describe 'Restore-DropboxRevision with a version of another file' -Skip:(-not $H
         }
 
         foreach ($rev in $revs) {
-            Restore-DropboxRevision -Path "$($case.Remote)/all.txt" -Rev $rev -DriveName DbxTest -Confirm:$false -ErrorAction Stop | Out-Null
+            Add-VersionFrom $case 'all.txt' $rev
         }
 
         Get-RemoteHistory $case 'all.txt' | Should -Be @('third', 'second', 'first')
         Get-RemoteText $case 'all.txt' | Should -Be 'third'
-        { Get-RemoteText $case 'first.txt' } | Should -Throw -Because 'the source file stays deleted'
+        { Get-RemoteText $case 'first.txt' } | Should -Throw '*not_found*' -Because 'the source file stays deleted'
     }
 }
 
@@ -120,7 +134,7 @@ Describe 'Invoke-DropboxUpload -WriteMode add' -Skip:(-not $HasCredentials) {
         Set-RemoteText $case 'kept.txt' 'original' | Out-Null
         $local = Set-LocalText $case 'kept.txt' 'different'
 
-        { Invoke-DropboxUpload -Source $local -DropboxPath "$($case.Remote)/kept.txt" -WriteMode add -DriveName DbxTest -ErrorAction Stop } |
+        { Invoke-DropboxUpload -Source $local -DropboxPath (Get-RemotePath $case 'kept.txt') -WriteMode add -DriveName DbxTest -ErrorAction Stop } |
             Should -Throw '*conflict*'
 
         Get-RemoteHistory $case 'kept.txt' | Should -Be 'original'
@@ -158,10 +172,10 @@ Describe 'Compare-DropboxLocalCopy and Remove-DropboxLocalCopy' -Skip:(-not $Has
         (Get-ChildItem $case.Local).Count | Should -Be 6 -Because '-WhatIf deletes nothing'
 
         Remove-DropboxLocalCopy @remove -Confirm:$false | Out-Null
-        (Get-ChildItem $case.Local).Name | Should -Be @('deleted.txt', 'differs.txt', 'empty.txt', 'missing.txt', 'older.txt')
+        (Get-ChildItem $case.Local).Name | Sort-Object | Should -Be @('deleted.txt', 'differs.txt', 'empty.txt', 'missing.txt', 'older.txt')
 
         Remove-DropboxLocalCopy @remove -Status MatchedRevision, MatchedDeletedRevision -Confirm:$false | Out-Null
-        (Get-ChildItem $case.Local).Name | Should -Be @('differs.txt', 'empty.txt', 'missing.txt')
+        (Get-ChildItem $case.Local).Name | Sort-Object | Should -Be @('differs.txt', 'empty.txt', 'missing.txt')
     }
 
     It 'keeps a local file when Dropbox lost its copy after the comparison' {
@@ -176,6 +190,7 @@ Describe 'Compare-DropboxLocalCopy and Remove-DropboxLocalCopy' -Skip:(-not $Has
         $result = Remove-DropboxLocalCopy -ManifestPath $case.Manifest -DriveName DbxTest -Confirm:$false -WarningAction SilentlyContinue
 
         $result.Action | Should -Be 'Kept'
+        $result.Reason | Should -BeLike '*no longer has a matching copy*'
         $local | Should -Exist
     }
 
@@ -200,6 +215,7 @@ Describe 'Compare-DropboxLocalCopy and Remove-DropboxLocalCopy' -Skip:(-not $Has
 
         (Get-ManifestStatus $case)['report.txt'] | Should -Be 'MatchedRevision'
         Get-RemoteText $case 'report.txt' | Should -Be 'dropbox text'
-        Get-RemoteHistory $case 'report.txt' | Should -Be @('dropbox text', 'local text', 'dropbox text')
+        # Sorted, because the upload and the restore can share one second.
+        Get-RemoteHistory $case 'report.txt' | Sort-Object | Should -Be @('dropbox text', 'dropbox text', 'local text')
     }
 }

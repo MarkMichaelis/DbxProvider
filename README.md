@@ -668,7 +668,10 @@ then for post-mortem inspection).
 
 `LocalCopy.Live.Tests.ps1` is different: it works in its own new folder under
 `/Temp/` and deletes only that folder at the end, so it never touches other
-files and can run at the same time as another run.
+files and can run at the same time as another run. If a run is interrupted,
+delete its `/Temp/DbxProviderTests-<id>` folder by hand. After step 2 below and
+a Release build, run it alone with
+`Invoke-Pester test\DbxProvider.Pester\Tests\LocalCopy.Live.Tests.ps1`.
 
 ### Running locally
 
