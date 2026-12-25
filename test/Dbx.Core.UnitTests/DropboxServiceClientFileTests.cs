@@ -6,6 +6,8 @@ using System.Net;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Dropbox.Api;
+using Dropbox.Api.Files;
 using FluentAssertions;
 using IntelliTect.Dropbox;
 using Xunit;
@@ -110,7 +112,58 @@ public class DropboxServiceClientFileTests
         stub.To("/append_v2").Should().BeEmpty();
     }
 
+    // ---- Restore ----
+
+    private const string RestoreInProgress = "{\".tag\": \"in_progress\"}";
+
+    [Fact]
+    public async Task Restore_WhileDropboxStillWorksOnTheFile_TriesAgain()
+    {
+        var stub = new DropboxStub((_, n) => n < 4 ? DropboxStub.Error(RestoreInProgress) : DropboxStub.Ok(DropboxStub.File("/a.txt")));
+
+        var item = await stub.Client.RestoreAsync("/a.txt", "0123456789abc");
+
+        item.Path.Should().Be("/a.txt");
+        stub.To("files/restore").Should().HaveCount(4);
+    }
+
+    [Fact]
+    public async Task Restore_ThatNeverEnds_FailsWithDropboxsOwnError()
+    {
+        var stub = new DropboxStub((_, _) => DropboxStub.Error(RestoreInProgress));
+
+        var act = () => stub.Client.RestoreAsync("/a.txt", "0123456789abc");
+
+        (await act.Should().ThrowAsync<ApiException<RestoreError>>()).Which.ErrorResponse.IsInProgress.Should().BeTrue();
+        stub.To("files/restore").Should().HaveCount(8);
+    }
+
+    [Fact]
+    public async Task Restore_OfAnInvalidRevision_IsNotTriedAgain()
+    {
+        var stub = new DropboxStub((_, _) => DropboxStub.Error("{\".tag\": \"invalid_revision\"}"));
+
+        var act = () => stub.Client.RestoreAsync("/a.txt", "0123456789abc");
+
+        await act.Should().ThrowAsync<ApiException<RestoreError>>();
+        stub.To("files/restore").Should().HaveCount(1);
+    }
+
     // ---- Existence ----
+
+    /// <summary>The cached folder listing asks for changes, so a folder deleted elsewhere fails there.</summary>
+    [Theory]
+    [InlineData("not_found", true)]
+    [InlineData("not_folder", true)]
+    [InlineData("restricted_content", false)]
+    public async Task IsNoFolder_UnderstandsTheErrorOfAContinuedListing(string error, bool expected)
+    {
+        var stub = new DropboxStub((_, _) => DropboxStub.Error(DropboxStub.PathError(error)));
+
+        var act = () => stub.Client.ListFolderContinueRawAsync("cursor");
+
+        DropboxServiceClient.IsNoFolder((await act.Should().ThrowAsync<Exception>()).Which).Should().Be(expected);
+    }
 
     [Fact]
     public async Task ItemExists_WhenDropboxHasTheItem_IsTrue()
@@ -123,6 +176,7 @@ public class DropboxServiceClientFileTests
     [Theory]
     [InlineData("not_found")]
     [InlineData("malformed_path")] // No item can have a name that Dropbox does not allow.
+    [InlineData("not_folder")] // A path below a file.
     public async Task ItemExists_WhenNothingCanBeThere_IsFalse(string error)
     {
         var stub = new DropboxStub((_, _) => DropboxStub.Error(DropboxStub.PathError(error)));

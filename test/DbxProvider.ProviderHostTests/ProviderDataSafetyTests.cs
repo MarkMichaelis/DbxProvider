@@ -122,6 +122,7 @@ public class ProviderDataSafetyTests
     [InlineData("")]
     [InlineData("-ItemType File")]
     [InlineData("-ItemType file")]
+    [InlineData("-ItemType Leaf")]
     public void NewItem_OnANewPath_CreatesAFile(string type)
     {
         var fake = ProviderHost.FolderWithAFile();

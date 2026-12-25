@@ -8,6 +8,7 @@ using Xunit;
 namespace DbxProvider.ProviderHostTests;
 
 /// <summary>The cache commands against a drive that has a metadata cache in a temporary folder.</summary>
+[Collection("CredentialStore")] // It changes the shared cache options for a moment, so no other test may run beside it.
 public sealed class CacheCmdletTests : IDisposable
 {
     private readonly string _folder = Directory.CreateTempSubdirectory("dbx-cache-").FullName;

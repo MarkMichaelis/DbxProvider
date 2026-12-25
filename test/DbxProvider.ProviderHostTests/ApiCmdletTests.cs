@@ -354,6 +354,20 @@ public class ApiCmdletTests
     // ---- Files ----
 
     [Theory]
+    [InlineData("Directory")]
+    [InlineData("Folder")]
+    [InlineData("Container")]
+    public void NewItem_OfAFolderType_CreatesAFolder(string type)
+    {
+        var (stub, result) = Run($"New-Item 'Dbx:\\c' -ItemType {type} | ForEach-Object IsFolder", "create_folder_v2",
+            "{\"metadata\": {\"name\": \"c\", \"id\": \"id:a4ayc_80_OEAAAAAAAAAXw\", \"path_display\": \"/c\"}}");
+
+        Assert.Empty(result.Errors);
+        Assert.Contains("\"/c\"", Assert.Single(stub.To("create_folder_v2")).Text);
+        Assert.Equal(true, Assert.Single(result.Output).BaseObject);
+    }
+
+    [Theory]
     [InlineData("Get-DropboxPreview", "get_preview")]
     [InlineData("Get-DropboxThumbnail", "get_thumbnail_v2")]
     public void Picture_IsReturnedOrWrittenToOutFile(string command, string endpoint)

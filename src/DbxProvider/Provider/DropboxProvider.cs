@@ -617,6 +617,7 @@ namespace DbxProvider.Provider
                 var service = GetService();
 
                 if (string.Equals(itemTypeName, "Directory", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(itemTypeName, "Container", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(itemTypeName, "Folder", StringComparison.OrdinalIgnoreCase))
                 {
                     if (ShouldProcess(path, "Create folder"))
@@ -627,7 +628,8 @@ namespace DbxProvider.Provider
                     }
                 }
                 else if (!string.IsNullOrEmpty(itemTypeName) &&
-                    !string.Equals(itemTypeName, "File", StringComparison.OrdinalIgnoreCase))
+                    !string.Equals(itemTypeName, "File", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(itemTypeName, "Leaf", StringComparison.OrdinalIgnoreCase))
                 {
                     WriteError(new ErrorRecord(
                         new ArgumentException($"Dropbox has no item type '{itemTypeName}'. Use File or Directory."),

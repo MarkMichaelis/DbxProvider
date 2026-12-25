@@ -180,14 +180,19 @@ namespace DbxProvider.Cmdlets
                     targetAccountId = Account;
                 else if (hasCredentials && Account!.Contains('@'))
                 {
-                    // An account without an accountId waits under one shared key for its first sign-in.
+                    // An account without an accountId waits under one shared key for its first
+                    // sign-in. One without an email is another account when its app differs.
                     var pending = CredentialStore.ListAccounts().FirstOrDefault(e =>
-                        string.IsNullOrEmpty(e.Account.AccountId) && !string.IsNullOrEmpty(e.Account.Email));
+                        string.IsNullOrEmpty(e.Account.AccountId) &&
+                        (!string.IsNullOrEmpty(e.Account.Email) ||
+                         (!string.IsNullOrEmpty(AppKey) && !string.IsNullOrEmpty(e.Account.AppKey) &&
+                          !string.Equals(e.Account.AppKey, AppKey, StringComparison.Ordinal))));
                     if (pending != null)
                     {
                         WriteError(new ErrorRecord(
                             new InvalidOperationException(
-                                $"'{pending.Account.Email}' has not signed in yet, and only one such account can be saved. " +
+                                $"{(string.IsNullOrEmpty(pending.Account.Email) ? "An account without an email" : $"'{pending.Account.Email}'")} " +
+                                "has not signed in yet, and only one such account can be saved. " +
                                 "Run Connect-Dropbox for it or remove it with Remove-DropboxCredential first, " +
                                 "or pass the accountId (dbid:...) of the new account."),
                             "AnotherAccountIsPending", ErrorCategory.ResourceExists, Account));
