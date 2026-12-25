@@ -177,6 +177,9 @@ public class DropboxServiceClientSharingTests
 
         (await remove.Should().ThrowAsync<InvalidOperationException>())
             .WithMessage("Dropbox did not remove 'someone@example.com' as a member of '/docs/a.txt': invalid_member.");
+        var sent = Sent(dropbox, "/sharing/remove_file_member_2");
+        sent.GetProperty("file").GetString().Should().Be("/docs/a.txt");
+        sent.GetProperty("member").GetProperty("email").GetString().Should().Be("someone@example.com");
     }
 
     [Fact]
@@ -216,6 +219,10 @@ public class DropboxServiceClientSharingTests
         var dropbox = Answers(answer);
 
         (await dropbox.Client.SaveUrlAsync("a.txt", "https://example.com/a.txt")).Should().Be(expected);
+
+        var sent = Sent(dropbox, "/files/save_url");
+        sent.GetProperty("path").GetString().Should().Be("/a.txt");
+        sent.GetProperty("url").GetString().Should().Be("https://example.com/a.txt");
     }
 
     [Theory]
@@ -242,14 +249,14 @@ public class DropboxServiceClientSharingTests
         var dropbox = new DropboxStub((_, _) =>
         {
             var answer = DropboxStub.Ok("exported");
-            answer.Headers.Add("Dropbox-API-Result", $$$"""{"export_metadata":{"name":"notes.docx","size":8},"file_metadata":{{{DropboxStub.File("/docs/notes.paper", 42)}}}}""");
+            answer.Headers.Add("Dropbox-API-Result", $$$"""{"export_metadata":{"name":"notes.docx","size":8},"file_metadata":{{{DropboxStub.File("/Docs/Notes.paper", 42)}}}}""");
             return answer;
         });
 
         var (content, metadata) = await dropbox.Client.ExportFileAsync("docs/notes.paper");
 
         Encoding.UTF8.GetString(content).Should().Be("exported");
-        (metadata.Name, metadata.Length, metadata.Path).Should().Be(("notes.paper", 42UL, "/docs/notes.paper"));
+        (metadata.Name, metadata.Length, metadata.Path).Should().Be(("Notes.paper", 42UL, "/Docs/Notes.paper"));
         Sent(dropbox, "/files/export").GetProperty("path").GetString().Should().Be("/docs/notes.paper");
     }
 
@@ -278,6 +285,7 @@ public class DropboxServiceClientSharingTests
         sent.GetProperty("recursive").GetBoolean().Should().BeTrue();
         sent.GetProperty("include_media_info").GetBoolean().Should().BeTrue();
         sent.GetProperty("include_has_explicit_shared_members").GetBoolean().Should().BeTrue();
+        (sent.TryGetProperty("include_deleted", out var deleted) && deleted.GetBoolean()).Should().BeFalse("nobody asked for deleted files");
         (sent.TryGetProperty("include_mounted_folders", out var mounted) && !mounted.GetBoolean()).Should().BeFalse("shared folders are part of the listing");
     }
 
@@ -312,7 +320,7 @@ public class DropboxServiceClientSharingTests
 
         var root = await dropbox.Client.GetMetadataAsync("/");
 
-        (root.Path, root.IsFolder, root.Name).Should().Be(("/", true, ""));
+        (root.Path, root.IsFolder, root.Name, root.Id).Should().Be(("/", true, "", "root"));
         dropbox.Requests.Should().BeEmpty();
     }
 }
