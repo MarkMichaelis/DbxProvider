@@ -21,7 +21,7 @@ namespace DbxProvider.Cmdlets
                 WriteObject(result);
                 WriteVerbose($"Shared folder {Path}, ID: {result}");
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 WriteError(new ErrorRecord(ex, "ShareFolderFailed",
                     ErrorCategory.WriteError, Path));
@@ -50,7 +50,7 @@ namespace DbxProvider.Cmdlets
                     WriteVerbose($"Unshared folder {SharedFolderId}");
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 WriteError(new ErrorRecord(ex, "UnshareFolderFailed",
                     ErrorCategory.WriteError, SharedFolderId));
@@ -86,7 +86,7 @@ namespace DbxProvider.Cmdlets
                     }
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 WriteError(new ErrorRecord(ex, "GetSharedFolderFailed",
                     ErrorCategory.ReadError, SharedFolderId));
@@ -128,7 +128,7 @@ namespace DbxProvider.Cmdlets
                     WriteVerbose($"Added {Email} to file {FilePath} as {AccessLevel}");
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 WriteError(new ErrorRecord(ex, "AddMemberFailed",
                     ErrorCategory.WriteError, Email));
@@ -170,7 +170,7 @@ namespace DbxProvider.Cmdlets
                     }
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 WriteError(new ErrorRecord(ex, "RemoveMemberFailed",
                     ErrorCategory.WriteError, Email));
@@ -206,7 +206,7 @@ namespace DbxProvider.Cmdlets
                     foreach (var m in members) WriteObject(m);
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 WriteError(new ErrorRecord(ex, "GetMemberFailed",
                     ErrorCategory.ReadError, SharedFolderId ?? FilePath));

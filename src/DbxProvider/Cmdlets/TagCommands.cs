@@ -24,7 +24,7 @@ namespace DbxProvider.Cmdlets
                 Run(ct => service.AddTagAsync(Path, Tag, cancellationToken: ct));
                 WriteVerbose($"Added tag '{Tag}' to {Path}");
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 WriteError(new ErrorRecord(ex, "AddTagFailed",
                     ErrorCategory.WriteError, Path));
@@ -55,7 +55,7 @@ namespace DbxProvider.Cmdlets
                     WriteVerbose($"Removed tag '{Tag}' from {Path}");
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 WriteError(new ErrorRecord(ex, "RemoveTagFailed",
                     ErrorCategory.WriteError, Path));
@@ -84,7 +84,7 @@ namespace DbxProvider.Cmdlets
                     WriteObject(tag);
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 WriteError(new ErrorRecord(ex, "GetTagFailed",
                     ErrorCategory.ReadError, null));

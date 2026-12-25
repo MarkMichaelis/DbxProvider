@@ -38,7 +38,7 @@ namespace DbxProvider.Cmdlets
                     WriteObject(rev);
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 WriteError(new ErrorRecord(ex, "GetRevisionFailed",
                     ErrorCategory.ReadError, Path));
@@ -68,7 +68,7 @@ namespace DbxProvider.Cmdlets
                     WriteObject(item);
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 WriteError(new ErrorRecord(ex, "RestoreRevisionFailed",
                     ErrorCategory.WriteError, Path));

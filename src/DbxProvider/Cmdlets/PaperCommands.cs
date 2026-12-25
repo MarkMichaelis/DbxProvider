@@ -29,7 +29,7 @@ namespace DbxProvider.Cmdlets
                 WriteObject(url);
                 WriteVerbose($"Created Paper doc at {Path}: {url}");
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 WriteError(new ErrorRecord(ex, "CreatePaperFailed",
                     ErrorCategory.WriteError, Path));
@@ -66,7 +66,7 @@ namespace DbxProvider.Cmdlets
                 WriteObject(url);
                 WriteVerbose($"Updated Paper doc at {Path}: {url}");
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 WriteError(new ErrorRecord(ex, "UpdatePaperFailed",
                     ErrorCategory.WriteError, Path));

@@ -1016,13 +1016,31 @@ namespace IntelliTect.Dropbox
         {
             var level = ParseAccessLevel(accessLevel);
             var member = new MemberSelector.Email(email);
-            await _client.Sharing.AddFileMemberAsync(NormalizePath(filePath),
+            var results = await _client.Sharing.AddFileMemberAsync(NormalizePath(filePath),
                 new MemberSelector[] { member }, accessLevel: level);
+            foreach (var result in results)
+                ThrowIfRefused(result.Result?.AsMemberError?.Value, "add", email, filePath);
+        }
+
+        /// <summary>
+        /// Dropbox accepts a request about a file member that it does not carry out, and
+        /// puts the refusal inside the answer, so it must be looked for.
+        /// </summary>
+        private static void ThrowIfRefused(FileMemberActionError? refusal, string action, string email, string filePath)
+        {
+            if (refusal != null)
+                throw new InvalidOperationException(
+                    $"Dropbox did not {action} '{email}' as a member of '{filePath}': {TagOf(refusal)}.");
         }
 
         public Task RemoveFileMemberAsync(string filePath, string email, CancellationToken cancellationToken = default) =>
-            RetryAsync(_ => _client.Sharing.RemoveFileMember2Async(NormalizePath(filePath),
-                new MemberSelector.Email(email)), cancellationToken);
+            RetryAsync(_ => RemoveFileMemberCoreAsync(filePath, email), cancellationToken);
+
+        private async Task RemoveFileMemberCoreAsync(string filePath, string email)
+        {
+            var result = await _client.Sharing.RemoveFileMember2Async(NormalizePath(filePath), new MemberSelector.Email(email));
+            ThrowIfRefused(result.AsMemberError?.Value, "remove", email, filePath);
+        }
 
         public Task<List<DropboxMember>> ListFileMembersAsync(string filePath, CancellationToken cancellationToken = default) =>
             RetryAsync(_ => ListFileMembersCoreAsync(filePath), cancellationToken);
@@ -1055,7 +1073,7 @@ namespace IntelliTect.Dropbox
             AccountId = u.User.AccountId,
             Email = u.User.Email,
             DisplayName = u.User.DisplayName,
-            AccessLevel = u.AccessType?.ToString() ?? "unknown",
+            AccessLevel = TagOf(u.AccessType) ?? "unknown",
             IsInherited = u.IsInherited
         };
 
@@ -1078,7 +1096,7 @@ namespace IntelliTect.Dropbox
                 ProfilePhotoUrl = a.ProfilePhotoUrl ?? "",
                 Country = a.Country ?? "",
                 Locale = a.Locale ?? "",
-                AccountType = a.AccountType?.ToString() ?? "unknown",
+                AccountType = TagOf(a.AccountType) ?? "unknown",
                 ReferralLink = a.ReferralLink ?? "",
                 IsPaired = a.IsPaired
             };
@@ -1713,6 +1731,16 @@ namespace IntelliTect.Dropbox
 
         #region Mapping Helpers
 
+        /// <summary>
+        /// The name that Dropbox gives a union value, such as <c>viewer_no_comment</c>, which
+        /// is also what the cmdlets accept. The SDK has a class for each value
+        /// (<c>AccessLevel.ViewerNoComment</c>), whose own text is only its type name.
+        /// </summary>
+        private static string? TagOf(object? unionValue) =>
+            unionValue == null ? null
+                : string.Concat(unionValue.GetType().Name.Select((c, i) =>
+                    char.IsUpper(c) ? (i == 0 ? "" : "_") + char.ToLowerInvariant(c) : c.ToString()));
+
         private static DropboxItem MapMetadataToItem(Metadata metadata)
         {
             var item = new DropboxItem
@@ -1771,7 +1799,7 @@ namespace IntelliTect.Dropbox
             Name = link.Name,
             Id = link.Id ?? "",
             Expires = link.Expires,
-            Visibility = link.LinkPermissions?.ResolvedVisibility?.ToString() ?? ""
+            Visibility = TagOf(link.LinkPermissions?.ResolvedVisibility) ?? ""
         };
 
         private static DropboxSharedFolder MapSharedFolder(SharedFolderMetadata folder) => new()
@@ -1779,7 +1807,7 @@ namespace IntelliTect.Dropbox
             SharedFolderId = folder.SharedFolderId,
             Name = folder.Name,
             PathLower = folder.PathLower ?? "",
-            AccessType = folder.AccessType?.ToString() ?? "unknown",
+            AccessType = TagOf(folder.AccessType) ?? "unknown",
             IsInsideTeamFolder = folder.IsInsideTeamFolder,
             IsTeamFolder = folder.IsTeamFolder
         };

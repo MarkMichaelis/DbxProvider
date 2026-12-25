@@ -40,7 +40,7 @@ namespace DbxProvider.Cmdlets
                     WriteObject(content);
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 WriteError(new ErrorRecord(ex, "ExportFailed",
                     ErrorCategory.ReadError, Path));
@@ -332,7 +332,7 @@ namespace DbxProvider.Cmdlets
             {
                 cache = CacheCmdletHelpers.GetCache(this, DriveName);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 WriteVerbose($"Skipping cache update: {ex.Message}");
                 return;

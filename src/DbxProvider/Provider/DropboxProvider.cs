@@ -54,7 +54,7 @@ namespace DbxProvider.Provider
                 Run(ct => driveInfo.Service.GetCurrentAccountAsync(cancellationToken: ct));
                 return driveInfo;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 WriteError(new ErrorRecord(ex, "DriveConnectionFailed",
                     ErrorCategory.ConnectionError, drive));
@@ -345,7 +345,7 @@ namespace DbxProvider.Provider
                 var item = Run(ct => service.GetMetadataAsync(path, cancellationToken: ct));
                 WriteDropboxItemObject(item, item.Path, item.IsFolder);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 WriteError(new ErrorRecord(ex, "GetItemFailed",
                     ErrorCategory.ReadError, path));
@@ -363,7 +363,7 @@ namespace DbxProvider.Provider
                 var item = Run(ct => service.GetMetadataAsync(path, cancellationToken: ct));
                 return item.IsFolder;
             }
-            catch
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 return false;
             }
@@ -524,7 +524,7 @@ namespace DbxProvider.Provider
                     WriteDropboxItemObject(item, providerPath, item.IsFolder);
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 WriteError(new ErrorRecord(ex, "GetChildItemsFailed",
                     ErrorCategory.ReadError, path));
@@ -599,7 +599,7 @@ namespace DbxProvider.Provider
                     WriteItemObject(item.Name, item.Path.Replace('/', '\\').TrimStart('\\'), item.IsFolder);
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 WriteError(new ErrorRecord(ex, "GetChildNamesFailed",
                     ErrorCategory.ReadError, path));
@@ -647,7 +647,7 @@ namespace DbxProvider.Provider
                     }
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 WriteError(new ErrorRecord(ex, "NewItemFailed",
                     ErrorCategory.WriteError, path));
@@ -666,7 +666,7 @@ namespace DbxProvider.Provider
                     GetCache()?.ApplyLocalRemove(path);
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 WriteError(new ErrorRecord(ex, "RemoveItemFailed",
                     ErrorCategory.WriteError, path));
@@ -689,7 +689,7 @@ namespace DbxProvider.Provider
                     WriteDropboxItemObject(item, item.Path.Replace('/', '\\').TrimStart('\\'), item.IsFolder);
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 WriteError(new ErrorRecord(ex, "CopyItemFailed",
                     ErrorCategory.WriteError, path));
@@ -710,7 +710,7 @@ namespace DbxProvider.Provider
                     WriteDropboxItemObject(item, item.Path.Replace('/', '\\').TrimStart('\\'), item.IsFolder);
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 WriteError(new ErrorRecord(ex, "MoveItemFailed",
                     ErrorCategory.WriteError, path));
@@ -733,7 +733,7 @@ namespace DbxProvider.Provider
                     WriteDropboxItemObject(item, item.Path.Replace('/', '\\').TrimStart('\\'), item.IsFolder);
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 WriteError(new ErrorRecord(ex, "RenameItemFailed",
                     ErrorCategory.WriteError, path));
@@ -806,7 +806,7 @@ namespace DbxProvider.Provider
                     Run(ct => service.UploadAsync(path, empty, cancellationToken: ct));
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 WriteError(new ErrorRecord(ex, "ClearContentFailed",
                     ErrorCategory.WriteError, path));
@@ -860,7 +860,7 @@ namespace DbxProvider.Provider
 
                 WritePropertyObject(pso, path);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 WriteError(new ErrorRecord(ex, "GetPropertyFailed",
                     ErrorCategory.ReadError, path));

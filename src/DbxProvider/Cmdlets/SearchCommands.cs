@@ -98,7 +98,7 @@ namespace DbxProvider.Cmdlets
                 // and turned into a spurious "The pipeline has been stopped" error.
                 throw;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 WriteError(new ErrorRecord(ex, "SearchFailed",
                     ErrorCategory.ReadError, Query));
