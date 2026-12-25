@@ -7,8 +7,36 @@ on:
 permissions:
   contents: read
 jobs:
+  # The tests that need no Dropbox account, so they never wait for another run.
+  unit-tests:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Run every unit test project
+        shell: pwsh
+        run: |
+          $projects = 'Dbx.Auth.UnitTests', 'Dbx.Core.UnitTests', 'DbxProvider.UnitTests', 'DbxProvider.ProviderHostTests'
+          $failed = foreach ($name in $projects) {
+            dotnet test "test/$name/$name.csproj" -c Release --nologo -p:DbxSkipHelpBuild=true | Out-Host
+            if ($LASTEXITCODE -ne 0) { $name }
+          }
+          if ($failed) { throw "Unit tests failed in: $($failed -join ', ')" }
+
   build-and-test:
     runs-on: windows-latest
+    # A hung run would hold the queue below for the runs of every branch.
+    timeout-minutes: 30
+    # Every run uses the same Dropbox test account and the same folder in it.
+    # Two runs at once delete each other's files and hit the rate limit, so
+    # the runs of all branches wait in one line. Without `queue: max`, GitHub
+    # cancels a waiting run when a newer one arrives, and its check turns red.
+    concurrency:
+      group: dropbox-test-account
+      queue: max
     defaults:
       run:
         shell: pwsh
@@ -64,7 +92,7 @@ jobs:
   # The one check to require: it always reports, and it passes only when every
   # job above passed. The daily rules sync lands its update only after it.
   ci-green:
-    needs: [build-and-test]
+    needs: [unit-tests, build-and-test]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -74,5 +102,5 @@ jobs:
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          echo "build-and-test: $RESULTS"
+          echo "unit-tests, build-and-test: $RESULTS"
           for result in $RESULTS; do [ "$result" = "success" ] || exit 1; done
