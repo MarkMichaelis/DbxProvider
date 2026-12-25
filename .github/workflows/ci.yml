@@ -60,3 +60,19 @@ jobs:
           path: |
             TestResults/**
             test/DbxProvider.Pester/TestResults/**
+
+  # The one check to require: it always reports, and it passes only when every
+  # job above passed. The daily rules sync lands its update only after it.
+  ci-green:
+    needs: [build-and-test]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Pass only when every job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "build-and-test: $RESULTS"
+          for result in $RESULTS; do [ "$result" = "success" ] || exit 1; done
