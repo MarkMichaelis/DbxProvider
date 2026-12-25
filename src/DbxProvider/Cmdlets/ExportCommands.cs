@@ -337,13 +337,7 @@ namespace DbxProvider.Cmdlets
                 WriteVerbose($"Skipping cache update: {ex.Message}");
                 return;
             }
-            foreach (var path in _paths)
-            {
-                if (!failedPaths.Contains(path))
-                {
-                    cache.ApplyLocalRemove(path);
-                }
-            }
+            cache.ApplyLocalRemove(_paths.Where(path => !failedPaths.Contains(path)));
         }
 
         /// <summary>Splits a list into successive sublists of at most <paramref name="size"/> items.</summary>

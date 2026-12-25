@@ -180,6 +180,81 @@ public sealed class MetadataCacheRemovalTests : IDisposable
         paths.Should().BeEquivalentTo(SiblingPaths);
     }
 
+    [Fact]
+    public async Task ApplyLocalRemove_SeveralPaths_DropsThemAll()
+    {
+        var paths = await PathsAfter(restart: false, SampleService(), cache =>
+        {
+            cache.ApplyLocalRemove(new[] { @"\A_", @"\ABC\keep2.txt" });
+            return Task.CompletedTask;
+        });
+
+        paths.Should().BeEquivalentTo("/A_x", "/A_x/keep1.txt", "/ABC");
+    }
+
+    [Fact]
+    public async Task ApplyLocalRemove_ParentNotCached_StillDropsTheSubtree()
+    {
+        using var cache = OpenCache(SampleService());
+        await cache.BuildAsync("/A_");
+
+        cache.ApplyLocalRemove(@"\A_");
+
+        cache.SnapshotInfo().Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ApplyLocalRemove_Folder_KeepsUnsavedChangesOfASimilarName()
+    {
+        using var cache = OpenCache(SampleService());
+        await cache.BuildAsync("/");
+        cache.ApplyLocalAdd(File("/A_x/unsaved.txt"));
+
+        cache.ApplyLocalRemove(@"\A_");
+
+        CachedPaths(cache).Should().Contain("/A_x/unsaved.txt");
+    }
+
+    [Fact]
+    public async Task ApplyLocalRemove_Folder_LetsItBeBuiltAgainWhenItReturns()
+    {
+        var service = SampleService();
+        using var cache = OpenCache(service);
+        await cache.BuildAsync("/A_");
+        await cache.BuildAsync("/A_/Sub");
+        await cache.BuildAsync("/A_x");
+
+        cache.ApplyLocalRemove(@"\A_");
+
+        cache.IsBuildComplete("/A_").Should().BeFalse();
+        cache.IsBuildComplete("/A_/Sub").Should().BeFalse();
+        cache.IsBuildComplete("/A_x").Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ApplyLocalMove_ToAnotherName_DropsTheOldSubtree()
+    {
+        var paths = await PathsAfter(restart: false, SampleService(), cache =>
+        {
+            cache.ApplyLocalMove(@"\A_", Folder("/Moved"));
+            return Task.CompletedTask;
+        });
+
+        paths.Should().BeEquivalentTo(SiblingPaths.Append("/Moved"));
+    }
+
+    [Fact]
+    public async Task ApplyLocalMove_OnlyUpperAndLowerCaseChanges_KeepsTheContents()
+    {
+        var paths = await PathsAfter(restart: false, SampleService(), cache =>
+        {
+            cache.ApplyLocalMove(@"\ABC", Folder("/Abc"));
+            return Task.CompletedTask;
+        });
+
+        paths.Should().Contain(new[] { "/Abc", "/ABC/keep2.txt" }).And.NotContain("/ABC");
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("/")]
