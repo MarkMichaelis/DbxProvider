@@ -190,6 +190,8 @@ public class FakeDropboxServiceClient : DropboxServiceClient
     public override Task<DropboxItem> UploadAsync(string path, System.IO.Stream content, WriteMode? mode = null, CancellationToken cancellationToken = default)
     {
         var norm = NormalizePath(path);
+        if (mode?.IsAdd == true && _items.Any(i => i.Path == norm))
+            throw new InvalidOperationException("path/conflict/file/..");
         using var captured = new System.IO.MemoryStream();
         content.CopyTo(captured); // copies from the stream's current position, as the real upload would
         var bytes = captured.ToArray();
@@ -262,8 +264,12 @@ public class FakeDropboxServiceClient : DropboxServiceClient
     public int RecursiveListFolderCalls => _recursiveListFolderCalls;
     private int _recursiveListFolderCalls;
 
+    /// <summary>When set, <see cref="ListFolderAsync"/> throws this.</summary>
+    public Exception? ListFolderException { get; set; }
+
     public override Task<List<DropboxItem>> ListFolderAsync(string path, bool recursive = false, bool includeDeleted = false, CancellationToken cancellationToken = default)
     {
+        if (ListFolderException != null) throw ListFolderException;
         if (recursive) Interlocked.Increment(ref _recursiveListFolderCalls);
         var norm = NormalizePath(path); // "" for root, "/A" otherwise
         var children = recursive
@@ -284,8 +290,12 @@ public class FakeDropboxServiceClient : DropboxServiceClient
         return Task.FromResult(item);
     }
 
+    /// <summary>When set, <see cref="ItemExistsAsync"/> throws this, like Dropbox when it gives no answer.</summary>
+    public Exception? ItemExistsException { get; set; }
+
     public override Task<bool> ItemExistsAsync(string path, CancellationToken cancellationToken = default)
     {
+        if (ItemExistsException != null) throw ItemExistsException;
         var norm = NormalizePath(path);
         return Task.FromResult(string.IsNullOrEmpty(norm) || _items.Any(i => i.Path == norm));
     }
