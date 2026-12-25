@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Dropbox.Api;
@@ -648,6 +649,12 @@ namespace IntelliTect.Dropbox
             string path = "", int maxResults = 1000, CancellationToken cancellationToken = default) =>
             RetryAsync(_ => SearchByFilenameCoreAsync(pattern, path, maxResults), cancellationToken);
 
+        /// <summary>The parts of a wildcard pattern that cannot start a word of a matching
+        /// name: an escaped sign, and a <c>?</c>, <c>[set]</c> or escaped letter with the rest of the
+        /// word after it.</summary>
+        private static readonly Regex NoWordStart =
+            new(@"`\W|(?:`\w|\?|\[[^\]]*\])+[^*?\[\]/\\ ._\-`]*", RegexOptions.CultureInvariant);
+
         private async Task<List<DropboxItem>> SearchByFilenameCoreAsync(string pattern,
             string path = "", int maxResults = 1000)
         {
@@ -657,8 +664,8 @@ namespace IntelliTect.Dropbox
             // wildcard chars and path/filename separators, keep tokens of >=2
             // chars (Dropbox prefix-matches tokens). If nothing usable remains,
             // fall back to listing the path.
-            var tokens = pattern
-                .Split(new[] { '*', '?', '[', ']', '/', '\\', ' ', '.', '_', '-' },
+            var tokens = NoWordStart.Replace(pattern, " ")
+                .Split(new[] { '*', '?', '[', ']', '/', '\\', ' ', '.', '_', '-', '`' },
                     StringSplitOptions.RemoveEmptyEntries)
                 .Where(t => t.Length >= 2)
                 .ToArray();
