@@ -264,7 +264,7 @@ namespace DbxProvider.Cmdlets
         protected override void ProcessRecord()
         {
             var path = CredentialStore.CredentialFilePath;
-            if (!CredentialStore.Exists)
+            if (!CredentialStore.Exists && !(All.IsPresent && CredentialStore.UnreadableCopyExists))
             {
                 WriteVerbose($"No saved credentials at {path}.");
                 return;

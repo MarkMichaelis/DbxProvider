@@ -132,6 +132,12 @@ namespace IntelliTect.Dropbox
 
         public static bool Exists => File.Exists(CredentialFilePath);
 
+        /// <summary>
+        /// True when a copy is kept of a credential file that could not be read. It can hold
+        /// secrets, and it can stay when the credential file is gone.
+        /// </summary>
+        public static bool UnreadableCopyExists => File.Exists(UnreadableFilePath);
+
         public static string? LastSaveWarning { get; private set; }
 
         // ──────────────────────────────────────────────────────────────────
@@ -522,6 +528,17 @@ namespace IntelliTect.Dropbox
             if (!file.Exists || file.Length == 0) return;
             file.CopyTo(UnreadableFilePath, overwrite: true);
             TryRestrictPermissions(UnreadableFilePath);
+            AddSaveWarning($"The saved credentials could not be read, so other accounts may need to sign in again. The unreadable file was kept as {UnreadableFilePath}.");
+        }
+
+        /// <summary>Adds to <see cref="LastSaveWarning"/>, because one save can have more than one
+        /// thing to report. It encrypts several secrets, so the same warning is added once.</summary>
+        private static void AddSaveWarning(string warning)
+        {
+            if (string.IsNullOrEmpty(LastSaveWarning))
+                LastSaveWarning = warning;
+            else if (!LastSaveWarning!.Contains(warning))
+                LastSaveWarning += " " + warning;
         }
 
         private static void WriteFile(CredentialFileV2 file)
@@ -611,12 +628,12 @@ namespace IntelliTect.Dropbox
                 }
                 catch (Exception ex)
                 {
-                    LastSaveWarning = $"DPAPI encryption failed ({ex.Message}); secrets stored without encryption.";
+                    AddSaveWarning($"DPAPI encryption failed ({ex.Message}); secrets stored without encryption.");
                 }
             }
             else
             {
-                LastSaveWarning = "Secrets are stored without OS-level encryption on this platform. Restrict file permissions on " + CredentialFilePath + ".";
+                AddSaveWarning("Secrets are stored without OS-level encryption on this platform. Restrict file permissions on " + CredentialFilePath + ".");
             }
 
             return "plain:" + Convert.ToBase64String(bytes);
