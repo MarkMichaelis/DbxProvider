@@ -202,7 +202,10 @@ namespace IntelliTect.Dropbox
         }
 
         /// <summary>
-        /// Result of a delta-fetch via /files/list_folder/continue.
+        /// Result of a delta-fetch via /files/list_folder/continue. Apply
+        /// <see cref="Removes"/> before <see cref="AddsOrUpdates"/>: an item that
+        /// Dropbox removed after adding it is only in <see cref="Removes"/>, so an
+        /// item in both was created again.
         /// </summary>
         public sealed class ListFolderDelta
         {
@@ -233,8 +236,9 @@ namespace IntelliTect.Dropbox
                 {
                     if (entry.IsDeleted)
                     {
-                        var p = entry.PathLower ?? entry.PathDisplay ?? entry.Name;
-                        delta.Removes.Add(p.ToLowerInvariant());
+                        var p = (entry.PathLower ?? entry.PathDisplay ?? entry.Name).ToLowerInvariant();
+                        delta.AddsOrUpdates.RemoveAll(i => IsSameOrBelow(i.Path, p));
+                        delta.Removes.Add(p);
                     }
                     else
                     {
@@ -255,6 +259,12 @@ namespace IntelliTect.Dropbox
                 delta.ResetRequired = true;
             }
             return delta;
+        }
+
+        private static bool IsSameOrBelow(string path, string loweredFolder)
+        {
+            var lowered = path.ToLowerInvariant();
+            return lowered == loweredFolder || lowered.StartsWith(loweredFolder + "/", StringComparison.Ordinal);
         }
 
         /// <summary>

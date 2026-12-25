@@ -23,6 +23,9 @@ internal sealed class FakeListServiceClient : DropboxServiceClient
         _items = items.ToList();
     }
 
+    /// <summary>The simulated Dropbox content. A test may change it between calls.</summary>
+    public List<DropboxItem> Items => _items;
+
     /// <summary>Number of recursive <c>list_folder</c> calls made.</summary>
     public int RecursiveListCalls { get; private set; }
 
@@ -39,7 +42,8 @@ internal sealed class FakeListServiceClient : DropboxServiceClient
     public int GetLatestCursorCalls { get; private set; }
 
     /// <summary>Scripted deltas returned, in order, by continue calls whose cursor
-    /// is a sync cursor (one produced by <see cref="GetLatestCursorAsync"/>). Each
+    /// is a sync cursor (one produced by <see cref="GetLatestCursorAsync"/>) or a
+    /// folder cursor (one produced by <see cref="ListFolderWithCursorAsync"/>). Each
     /// dequeued delta simulates one page of account-wide changes; when the queue
     /// is empty a terminal empty delta is returned.</summary>
     public Queue<ListFolderDelta> SyncDeltas { get; } = new();
@@ -151,7 +155,8 @@ internal sealed class FakeListServiceClient : DropboxServiceClient
         if (ThrowOnContinueCall.HasValue && ContinueCalls == ThrowOnContinueCall.Value)
             throw new OperationCanceledException();
 
-        if (cursor.StartsWith("sync::", StringComparison.Ordinal))
+        if (cursor.StartsWith("sync::", StringComparison.Ordinal) ||
+            cursor.StartsWith("cursor::", StringComparison.Ordinal))
         {
             return Task.FromResult(SyncDeltas.Count > 0
                 ? SyncDeltas.Dequeue()
