@@ -765,9 +765,10 @@ namespace IntelliTect.Dropbox
 
         public virtual Task<DropboxItem> RestoreAsync(string path, string rev, CancellationToken cancellationToken = default)
         {
-            // One schedule for the whole call: a rate limit in between must not start it again.
+            // One schedule and one budget for the whole call: a rate limit in between must not start them again.
             var progress = new RestoreProgress();
-            return RetryAsync(ct => RestoreCoreAsync(path, rev, progress, ct), cancellationToken);
+            return RateLimitRetry.ExecuteAsync(ct => RestoreCoreAsync(path, rev, progress, ct),
+                _rateLimitNotifier, _rateLimitDelay, _rateLimitSimulator, cancellationToken, progress.Budget);
         }
 
         /// <summary>How long one restore has waited for Dropbox to finish its work on the file.</summary>
