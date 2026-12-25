@@ -173,16 +173,34 @@ namespace DbxProvider.Cmdlets
             string? targetDisplay = existing?.Account.DisplayName;
             if (existing == null && !string.IsNullOrEmpty(Account))
             {
-                if (Account!.StartsWith("dbid:", StringComparison.Ordinal))
+                // Without credentials there is nothing to create, so the account is mistyped.
+                bool hasCredentials = !string.IsNullOrEmpty(AppKey) || !string.IsNullOrEmpty(AppSecret)
+                                      || !string.IsNullOrEmpty(RefreshToken);
+                if (hasCredentials && Account!.StartsWith("dbid:", StringComparison.Ordinal))
                     targetAccountId = Account;
-                else if (Account.Contains('@'))
+                else if (hasCredentials && Account!.Contains('@'))
+                {
+                    // An account without an accountId waits under one shared key for its first sign-in.
+                    var pending = CredentialStore.ListAccounts().FirstOrDefault(e =>
+                        string.IsNullOrEmpty(e.Account.AccountId) && !string.IsNullOrEmpty(e.Account.Email));
+                    if (pending != null)
+                    {
+                        WriteError(new ErrorRecord(
+                            new InvalidOperationException(
+                                $"'{pending.Account.Email}' has not signed in yet, and only one such account can be saved. " +
+                                "Run Connect-Dropbox for it or remove it with Remove-DropboxCredential first, " +
+                                "or pass the accountId (dbid:...) of the new account."),
+                            "AnotherAccountIsPending", ErrorCategory.ResourceExists, Account));
+                        return;
+                    }
                     targetEmail = Account;
+                }
                 else
                 {
                     WriteError(new ErrorRecord(
                         new InvalidOperationException(
                             $"No saved account matches '{Account}'. " +
-                            "Pass an accountId (dbid:...) or full email to create a new entry."),
+                            "To create a new entry, pass an accountId (dbid:...) or full email, and its credentials."),
                         "AccountNotFound", ErrorCategory.ObjectNotFound, Account));
                     return;
                 }
