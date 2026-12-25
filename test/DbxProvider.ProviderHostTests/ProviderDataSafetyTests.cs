@@ -163,6 +163,72 @@ public class ProviderDataSafetyTests
         Assert.Equal(new[] { "1", "2", "3" }, result.Output.Select(o => o.ToString()));
     }
 
+    /// <summary>PowerShell then still hands the provider the disconnected drive.</summary>
+    [Fact]
+    public void RemoveItem_AfterReconnectingTheDriveOfTheCurrentLocation_AsksTheConnectedDrive()
+    {
+        var result = ProviderHost.Run(ProviderHost.FolderWithAFile(), AddDrive + """
+            Add-Drive One $fake
+            Set-Location One:\A
+            Disconnect-Dropbox One
+            Add-Drive One $fake
+            Remove-Item One:\A -Recurse -WhatIf
+            """);
+
+        Assert.Empty(result.Errors);
+    }
+
+    [Fact]
+    public void RemoveItem_AfterConnectingAnotherAccountUnderTheSameName_LeavesTheFirstAccountAlone()
+    {
+        var first = ProviderHost.FolderWithAFile();
+
+        var result = ProviderHost.Run(first, AddDrive + """
+            $folder = [IntelliTect.Dropbox.DropboxItem]@{ Name = 'A'; Path = '/A'; IsFolder = $true }
+            $second = [DbxProvider.ProviderHostTests.FakeDropboxServiceClient]::new([IntelliTect.Dropbox.DropboxItem[]]@($folder))
+            $second.SeedFile('/A/b.txt', [byte[]](1), $null) | Out-Null
+            Add-Drive One $fake
+            Set-Location One:\A
+            Disconnect-Dropbox One
+            Add-Drive One $second
+            Remove-Item One:\A\b.txt
+            $second.Deletes
+            """);
+
+        Assert.Empty(result.Errors);
+        Assert.Empty(first.Deletes);
+        Assert.Equal(["/A/b.txt"], result.Output.Select(o => o.ToString()));
+    }
+
+    private const string AddDrive = """
+        function Add-Drive($name, $service) {
+            $info = [System.Management.Automation.PSDriveInfo]::new($name, (Get-PSProvider Dropbox), '\', 'fake', $null)
+            $drive = [DbxProvider.Provider.DropboxDriveInfo]::new($info, $service)
+            $drive.InitializeCache("dbid:$name")
+            $ExecutionContext.SessionState.Drive.New($drive, 'global') | Out-Null
+        }
+
+        """;
+
+    [Theory]
+    [InlineData("Empty:\\Elsewhere")]
+    [InlineData("Full:\\A")]
+    [InlineData("/")]
+    public void RemoveItem_OfAFolderWithItems_AsksFirstWhateverTheCurrentLocation(string location)
+    {
+        var result = ProviderHost.Run(ProviderHost.FolderWithAFile(), AddDrive + $$"""
+            Remove-PSDrive Dbx
+            $folder = [IntelliTect.Dropbox.DropboxItem]@{ Name = 'Elsewhere'; Path = '/Elsewhere'; IsFolder = $true }
+            Add-Drive Empty ([DbxProvider.ProviderHostTests.FakeDropboxServiceClient]::new([IntelliTect.Dropbox.DropboxItem[]]@($folder)))
+            Add-Drive Full $fake
+            Set-Location {{location}}
+            Remove-Item Full:\A -WhatIf
+            """);
+
+        // The test host cannot answer, so the question ends as an error.
+        Assert.Contains("has children and the Recurse parameter was not specified", Assert.Single(result.Errors).ToString());
+    }
+
     private static Exception ListFolderFailure(string error)
     {
         LookupError lookup = error == "not_folder" ? LookupError.NotFolder.Instance : LookupError.NotFound.Instance;
