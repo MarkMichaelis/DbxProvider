@@ -213,6 +213,15 @@ public sealed class MetadataCacheRemovalTests : IDisposable
     }
 
     [Fact]
+    public async Task PersistedCount_FolderOnlyJustListed_CountsIt()
+    {
+        using var cache = OpenCache(SampleService());
+        await cache.GetChildrenAsync("/A_", CancellationToken.None);
+
+        cache.PersistedCount().Should().Be(1, "a search must not report an empty cache");
+    }
+
+    [Fact]
     public async Task ApplyLocalRemove_FolderMissingFromItsParent_StillDropsTheSubtree()
     {
         using var cache = OpenCache(SampleService());
