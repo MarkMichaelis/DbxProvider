@@ -112,7 +112,7 @@ namespace DbxProvider.Provider
 
         private void WireRateLimitNotifier()
         {
-            if (PSDriveInfo is DropboxDriveInfo dbx)
+            if (ResolveDriveInfo() is { } dbx)
             {
                 dbx.Service.SetRateLimitNotifier(new ProviderRateLimitNotifier(this));
             }
@@ -193,10 +193,17 @@ namespace DbxProvider.Provider
         /// </summary>
         private DropboxDriveInfo? ResolveDriveInfo()
         {
-            if (PSDriveInfo is DropboxDriveInfo current)
-                return current;
-
             var drives = ProviderInfo?.Drives;
+
+            // When the current location is on a drive that was disconnected and connected again,
+            // PowerShell can still hand over the disconnected drive. The connected drive of that
+            // name may belong to another account, so use that one.
+            if (PSDriveInfo is DropboxDriveInfo current)
+                return drives == null || drives.Contains(current, ReferenceEqualityComparer.Instance)
+                    ? current
+                    : drives.OfType<DropboxDriveInfo>().FirstOrDefault(d =>
+                        string.Equals(d.Name, current.Name, StringComparison.OrdinalIgnoreCase)) ?? current;
+
             if (drives == null)
                 return null;
 
