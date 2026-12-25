@@ -192,12 +192,12 @@ namespace DbxProvider.Provider
         {
             // When the current location is on a drive that was disconnected and connected again,
             // PowerShell can still hand over the disconnected drive. The connected drive of that
-            // name may belong to another account, so use that one.
+            // name may belong to another account, so use that one, and never the disconnected one.
             if (PSDriveInfo is DropboxDriveInfo current)
-                return !current.IsDisconnected
-                    ? current
-                    : ProviderInfo?.Drives?.OfType<DropboxDriveInfo>().FirstOrDefault(d =>
-                        string.Equals(d.Name, current.Name, StringComparison.OrdinalIgnoreCase)) ?? current;
+                return current.IsDisconnected
+                    ? SessionState.Drive.GetAll().OfType<DropboxDriveInfo>().FirstOrDefault(d =>
+                        string.Equals(d.Name, current.Name, StringComparison.OrdinalIgnoreCase))
+                    : current;
 
             var drives = ProviderInfo?.Drives;
             if (drives == null)

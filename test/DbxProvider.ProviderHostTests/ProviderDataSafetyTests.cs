@@ -213,13 +213,17 @@ public class ProviderDataSafetyTests
 
         """;
 
-    [Fact]
-    public void RemoveItem_OnADriveThatAModuleFunctionMade_UsesThatDriveAndNotTheGlobalOneOfTheSameName()
+    [Theory]
+    [InlineData("")]
+    [InlineData("Set-Location One:\\A; Disconnect-Dropbox One")]
+    [InlineData("Set-Location One:\\A; Disconnect-Dropbox One; Add-Drive One $fake")]
+    public void RemoveItem_OnADriveThatAModuleFunctionMade_LeavesTheGlobalDriveOfTheSameNameAlone(string before)
     {
         var global = ProviderHost.FolderWithAFile();
 
-        var result = ProviderHost.Run(global, AddDrive + SecondAccount + """
+        var result = ProviderHost.Run(global, AddDrive + SecondAccount + $$"""
             Add-Drive One $fake
+            {{before}}
             New-Module { function Remove-InLocalDrive($info, $service) {
                 $ExecutionContext.SessionState.Drive.New([DbxProvider.Provider.DropboxDriveInfo]::new($info, $service), 'local') | Out-Null
                 Remove-Item One:\A\b.txt
