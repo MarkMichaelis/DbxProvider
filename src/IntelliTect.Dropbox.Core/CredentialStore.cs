@@ -268,7 +268,12 @@ namespace IntelliTect.Dropbox
 
             LastSaveWarning = null;
 
-            var file = LoadFile() ?? new CredentialFileV2();
+            var file = LoadFile();
+            if (file == null)
+            {
+                KeepUnreadableFile();
+                file = new CredentialFileV2();
+            }
 
             // Find existing entry by AccountId if present, otherwise default/pre-auth.
             string targetKey;
@@ -359,13 +364,18 @@ namespace IntelliTect.Dropbox
             return true;
         }
 
-        /// <summary>Removes all stored accounts (deletes the credential file).</summary>
+        /// <summary>Removes all stored accounts: deletes the credential file, and the
+        /// copy of an unreadable one, because that copy can hold secrets too.</summary>
         public static bool RemoveAllAccounts()
         {
-            var path = CredentialFilePath;
-            if (!File.Exists(path)) return false;
-            File.Delete(path);
-            return true;
+            var removed = false;
+            foreach (var path in new[] { UnreadableFilePath, CredentialFilePath })
+            {
+                if (!File.Exists(path)) continue;
+                File.Delete(path);
+                removed = true;
+            }
+            return removed;
         }
 
         public static string? GetDefaultAccountKey()
@@ -497,6 +507,21 @@ namespace IntelliTect.Dropbox
             {
                 return null;
             }
+        }
+
+        private static string UnreadableFilePath => CredentialFilePath + ".unreadable";
+
+        /// <summary>
+        /// Copies a credential file that <see cref="LoadFile"/> could not read, before a
+        /// save replaces it, because it can hold the sign-ins of other accounts. Throws
+        /// when the copy cannot be made, so that the save leaves the file as it is.
+        /// </summary>
+        private static void KeepUnreadableFile()
+        {
+            var file = new FileInfo(CredentialFilePath);
+            if (!file.Exists || file.Length == 0) return;
+            file.CopyTo(UnreadableFilePath, overwrite: true);
+            TryRestrictPermissions(UnreadableFilePath);
         }
 
         private static void WriteFile(CredentialFileV2 file)
