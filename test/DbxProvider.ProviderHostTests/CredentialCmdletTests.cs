@@ -309,6 +309,23 @@ public sealed class CredentialCmdletTests : IDisposable
         Assert.False(File.Exists(CredentialStore.CredentialFilePath));
     }
 
+    [Fact]
+    public void Remove_All_DeletesTheCopyOfAnUnreadableFile_AfterTheLastAccountIsGone()
+    {
+        var copy = CredentialStore.CredentialFilePath + ".unreadable";
+        Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
+        File.WriteAllText(CredentialStore.CredentialFilePath, "{ not json");
+        CredentialStore.SaveAccount(new StoredAccount { AccountId = Work, RefreshToken = "work-token" });
+        RunWithoutErrors($"Remove-DropboxCredential {Work}");
+        Assert.True(File.Exists(copy));
+
+        RunWithoutErrors("Remove-DropboxCredential -All -WhatIf");
+        Assert.True(File.Exists(copy));
+
+        RunWithoutErrors("Remove-DropboxCredential -All");
+        Assert.False(File.Exists(copy));
+    }
+
     [Theory]
     [InlineData("Remove-DropboxCredential -WhatIf")]
     [InlineData("Remove-DropboxCredential -All -WhatIf")]

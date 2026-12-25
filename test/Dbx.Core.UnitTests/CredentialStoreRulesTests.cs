@@ -65,6 +65,21 @@ public sealed class CredentialStoreRulesTests : IDisposable
     }
 
     [Fact]
+    public void TheWarning_SaysWhereTheUnreadableFileWent_OnlyForTheSaveThatCopiedIt()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(CredentialStore.CredentialFilePath)!);
+        File.WriteAllText(CredentialStore.CredentialFilePath, "{ not json");
+
+        Save("dbid:a", "a@example.com");
+        Assert.Contains(UnreadableCopy, CredentialStore.LastSaveWarning);
+        if (!OperatingSystem.IsWindows())
+            Assert.Contains("without OS-level encryption", CredentialStore.LastSaveWarning);
+
+        Save("dbid:b", "b@example.com");
+        Assert.DoesNotContain(UnreadableCopy, CredentialStore.LastSaveWarning ?? "");
+    }
+
+    [Fact]
     public void AnUnreadableFile_StaysAsItIs_WhenItCannotBeCopied()
     {
         const string interrupted = "{ \"version\": 2, \"acc";
@@ -223,7 +238,11 @@ public sealed class CredentialStoreRulesTests : IDisposable
             (kept.AppKey, kept.AppSecret, kept.RefreshToken, kept.Email, kept.DisplayName));
 
         CredentialStore.SaveAccount(new StoredAccount
-            { AccountId = "dbid:a", Email = "new@example.com", DisplayName = "New name" });
+        {
+            AccountId = "dbid:a",
+            Email = "new@example.com",
+            DisplayName = "New name",
+        });
         var replaced = CredentialStore.LoadAccount()!;
         Assert.Equal(("token-2", "new@example.com", "New name"),
             (replaced.RefreshToken, replaced.Email, replaced.DisplayName));
