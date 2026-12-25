@@ -709,9 +709,7 @@ namespace DbxProvider.Provider
                 if (ShouldProcess($"{path} -> {destination}", "Move"))
                 {
                     var item = Run(ct => service.MoveAsync(path, destination, cancellationToken: ct));
-                    var cache = GetCache();
-                    cache?.ApplyLocalRemove(path);
-                    cache?.ApplyLocalAdd(item);
+                    GetCache()?.ApplyLocalMove(path, item);
                     WriteDropboxItemObject(item, item.Path.Replace('/', '\\').TrimStart('\\'), item.IsFolder);
                 }
             }
@@ -732,9 +730,7 @@ namespace DbxProvider.Provider
                 if (ShouldProcess($"{path} -> {newPath}", "Rename"))
                 {
                     var item = Run(ct => service.MoveAsync(path, newPath, cancellationToken: ct));
-                    var cache = GetCache();
-                    cache?.ApplyLocalRemove(path);
-                    cache?.ApplyLocalAdd(item);
+                    GetCache()?.ApplyLocalMove(path, item);
                     WriteDropboxItemObject(item, item.Path.Replace('/', '\\').TrimStart('\\'), item.IsFolder);
                 }
             }

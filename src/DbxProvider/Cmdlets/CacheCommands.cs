@@ -176,7 +176,6 @@ namespace DbxProvider.Cmdlets
                 if (!ShouldProcess($"{DriveName}:{Path}", "Rebuild metadata cache"))
                     return;
                 cache.Clear(null);
-                cache.ClearBuildProgress(null);
                 Run(ct => cache.ResetSyncCursorAsync(ct));
             }
             else
