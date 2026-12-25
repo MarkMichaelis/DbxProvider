@@ -661,11 +661,11 @@ namespace DbxProvider.Cmdlets
             try
             {
                 var drive = SessionState.Drive.Get(DriveName);
-                if (drive is DropboxDriveInfo dbxDrive)
-                {
-                    try { dbxDrive.Cache?.Dispose(); } catch { }
-                    dbxDrive.Service.Dispose();
-                }
+                if (drive is not DropboxDriveInfo dbxDrive)
+                    throw new ArgumentException($"'{DriveName}:' is not a Dropbox drive.");
+
+                try { dbxDrive.Cache?.Dispose(); } catch { }
+                dbxDrive.Service.Dispose();
                 SessionState.Drive.Remove(DriveName, true, "global");
                 try
                 {
@@ -677,7 +677,7 @@ namespace DbxProvider.Cmdlets
                 catch { /* best effort */ }
                 Host.UI.WriteLine($"Disconnected from Dropbox drive '{DriveName}:'.");
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 WriteError(new ErrorRecord(ex, "DisconnectFailed",
                     ErrorCategory.CloseError, DriveName));
