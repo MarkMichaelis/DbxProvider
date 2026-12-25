@@ -661,11 +661,9 @@ namespace DbxProvider.Cmdlets
             try
             {
                 var drive = SessionState.Drive.Get(DriveName);
-                if (drive is not DropboxDriveInfo dbxDrive)
+                if (drive is not DropboxDriveInfo)
                     throw new ArgumentException($"'{DriveName}:' is not a Dropbox drive.");
 
-                try { dbxDrive.Cache?.Dispose(); } catch { }
-                dbxDrive.Service.Dispose();
                 SessionState.Drive.Remove(DriveName, true, "global");
                 try
                 {
