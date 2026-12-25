@@ -290,13 +290,21 @@ namespace IntelliTect.Dropbox
             return MapMetadataToItem(metadata);
         }
 
+        /// <summary>
+        /// Reports whether an item is at <paramref name="path"/>. Fails when Dropbox does
+        /// not say, because a caller that hears "missing" may write over the item.
+        /// </summary>
         public virtual Task<bool> ItemExistsAsync(string path, CancellationToken cancellationToken = default) =>
             RetryAsync(_ => ItemExistsCoreAsync(path), cancellationToken);
+
+        /// <summary>Dropbox does not allow such a path, so no item can be there.</summary>
+        private static bool IsMalformedPath(ApiException<GetMetadataError> ex) =>
+            ex.ErrorResponse.IsPath && ex.ErrorResponse.AsPath.Value.IsMalformedPath;
 
         private async Task<bool> ItemExistsCoreAsync(string path)
         {
             try { await GetMetadataAsync(path); return true; }
-            catch (ApiException<GetMetadataError>) { return false; }
+            catch (ApiException<GetMetadataError> ex) when (IsPathNotFound(ex) || IsMalformedPath(ex)) { return false; }
         }
 
         #endregion
@@ -325,7 +333,30 @@ namespace IntelliTect.Dropbox
         }
 
         public virtual Task<DropboxItem> UploadAsync(string path, Stream content, WriteMode? mode = null, CancellationToken cancellationToken = default) =>
-            RetryAsync(_ => UploadCoreAsync(path, content, mode), cancellationToken);
+            SendWholeAsync(content, content.CanSeek ? content.Position : 0,
+                body => UploadCoreAsync(path, body, mode), cancellationToken);
+
+        /// <summary>
+        /// Runs an upload with retries, and makes each attempt send <paramref name="content"/>
+        /// from <paramref name="start"/>, because an attempt that sends only what the last one
+        /// left would store a shortened file.
+        /// </summary>
+        private Task<DropboxItem> SendWholeAsync(Stream content, long start,
+            Func<Stream, Task<DropboxItem>> send, CancellationToken cancellationToken) =>
+            RetryAsync(async _ =>
+            {
+                if (content.CanSeek) content.Position = start;
+                try
+                {
+                    // The SDK disposes each request body, so give it a view that leaves the caller's stream open.
+                    return await send(new NonClosingStream(content));
+                }
+                catch (Exception ex) when (!content.CanSeek && RetryClassifier.Classify(ex).Kind != RetryClassification.None)
+                {
+                    throw new IOException(
+                        $"The upload failed, and it cannot be tried again because the content can be read only once: {ex.Message}", ex);
+                }
+            }, cancellationToken);
 
         private async Task<DropboxItem> UploadCoreAsync(string path, Stream content, WriteMode? mode = null)
         {
@@ -339,12 +370,29 @@ namespace IntelliTect.Dropbox
             return await UploadSessionAsync(dbxPath, content, mode);
         }
 
+        /// <summary>
+        /// Fills <paramref name="buffer"/> from <paramref name="content"/> and returns the byte count,
+        /// which is smaller than the buffer only at the end of the content. One read is not enough,
+        /// because a stream may return fewer bytes than asked for long before its end.
+        /// </summary>
+        private static async Task<int> ReadChunkAsync(Stream content, byte[] buffer)
+        {
+            int filled = 0;
+            while (filled < buffer.Length)
+            {
+                int read = await content.ReadAsync(buffer, filled, buffer.Length - filled);
+                if (read <= 0) break;
+                filled += read;
+            }
+            return filled;
+        }
+
         private async Task<DropboxItem> UploadSessionAsync(string path, Stream content, WriteMode mode,
             DateTime? clientModified = null, bool mute = false, bool strictConflict = false)
         {
             int chunkSize = EffectiveChunkSize;
             var buffer = new byte[chunkSize];
-            int bytesRead = await content.ReadAsync(buffer, 0, chunkSize);
+            int bytesRead = await ReadChunkAsync(content, buffer);
 
             using var firstChunk = new MemoryStream(buffer, 0, bytesRead);
             var session = await _client.Files.UploadSessionStartAsync(body: firstChunk);
@@ -352,7 +400,7 @@ namespace IntelliTect.Dropbox
 
             while (true)
             {
-                bytesRead = await content.ReadAsync(buffer, 0, chunkSize);
+                bytesRead = await ReadChunkAsync(content, buffer);
                 if (bytesRead <= 0) break;
 
                 bool isLast = (content.CanSeek && content.Position >= content.Length) || bytesRead < chunkSize;
@@ -399,13 +447,8 @@ namespace IntelliTect.Dropbox
         {
             if (content == null) throw new ArgumentNullException(nameof(content));
             if (string.IsNullOrEmpty(expectedRev)) throw new ArgumentException("A revision is required.", nameof(expectedRev));
-            return RetryAsync(_ =>
-            {
-                // A retried attempt must resend the whole file, not the remainder, and the SDK
-                // disposes each request body, so give it a view that leaves the caller's stream open.
-                if (content.CanSeek) content.Position = 0;
-                return UploadVersionCoreAsync(path, new NonClosingStream(content), expectedRev, clientModifiedUtc, contentHash);
-            }, cancellationToken);
+            return SendWholeAsync(content, start: 0,
+                body => UploadVersionCoreAsync(path, body, expectedRev, clientModifiedUtc, contentHash), cancellationToken);
         }
 
         private async Task<DropboxItem> UploadVersionCoreAsync(string path, Stream content, string expectedRev,
@@ -441,6 +484,23 @@ namespace IntelliTect.Dropbox
             {
                 ApiException<GetMetadataError> m => m.ErrorResponse.IsPath && m.ErrorResponse.AsPath.Value.IsNotFound,
                 ApiException<ListRevisionsError> r => r.ErrorResponse.IsPath && r.ErrorResponse.AsPath.Value.IsNotFound,
+                DropboxPathNotFoundException => true,
+                _ => false,
+            };
+        }
+
+        /// <summary>
+        /// Reports whether <paramref name="ex"/> means "there is no folder to list at that
+        /// path": it is a file, or nothing exists there. Any other failure returns false, so
+        /// a caller never mistakes a folder it could not list for an empty one.
+        /// </summary>
+        public static bool IsNoFolder(Exception? ex)
+        {
+            while (ex is AggregateException agg && agg.InnerExceptions.Count == 1) ex = agg.InnerExceptions[0];
+            return ex switch
+            {
+                ApiException<ListFolderError> { ErrorResponse.IsPath: true } f =>
+                    f.ErrorResponse.AsPath.Value is { } path && (path.IsNotFolder || path.IsNotFound || path.IsMalformedPath),
                 DropboxPathNotFoundException => true,
                 _ => false,
             };
@@ -499,17 +559,22 @@ namespace IntelliTect.Dropbox
             SearchOrderBy? orderBy = null, CancellationToken cancellationToken = default) =>
             RetryAsync(_ => SearchCoreAsync(query, path, maxResults, includeHighlights, filenameOnly, fileExtensions, fileCategories, fileStatus, orderBy), cancellationToken);
 
+        /// <summary>The largest page that search_v2 accepts.</summary>
+        private const int MaxSearchPageSize = 1000;
+
         private async Task<List<DropboxSearchResult>> SearchCoreAsync(string query, string path = "",
             int maxResults = 100, bool includeHighlights = false,
             bool filenameOnly = false,
             IEnumerable<string>? fileExtensions = null,
             IEnumerable<FileCategory>? fileCategories = null,
             FileStatus? fileStatus = null,
-            SearchOrderBy? orderBy = null)
+            SearchOrderBy? orderBy = null,
+            Func<DropboxItem, bool>? include = null)
         {
             var options = new SearchOptions(
                 path: string.IsNullOrEmpty(path) ? null : NormalizePath(path),
-                maxResults: (ulong)maxResults,
+                // With a filter, ask for full pages, because any number of the hits may not pass it.
+                maxResults: (ulong)(include == null ? Math.Min(maxResults, MaxSearchPageSize) : MaxSearchPageSize),
                 orderBy: orderBy,
                 fileStatus: fileStatus,
                 filenameOnly: filenameOnly,
@@ -526,8 +591,12 @@ namespace IntelliTect.Dropbox
             {
                 foreach (var match in matches)
                 {
+                    if (results.Count >= maxResults) return;
                     if (match.Metadata?.AsMetadata?.Value is Metadata md)
                     {
+                        var item = MapMetadataToItem(md);
+                        if (include != null && !include(item)) continue;
+
                         string matchType;
                         try
                         {
@@ -539,7 +608,7 @@ namespace IntelliTect.Dropbox
                         }
                         catch { matchType = "Unknown"; }
 
-                        results.Add(new DropboxSearchResult { MatchType = matchType, Item = MapMetadataToItem(md) });
+                        results.Add(new DropboxSearchResult { MatchType = matchType, Item = item });
                     }
                 }
             }
@@ -620,19 +689,17 @@ namespace IntelliTect.Dropbox
                 return listed.Where(i => wildcard.IsMatch(i.Name)).Take(maxResults).ToList();
             }
 
-            var raw = await SearchAsync(
+            var raw = await SearchCoreAsync(
                 query: query,
                 path: path,
                 maxResults: maxResults,
                 includeHighlights: false,
                 filenameOnly: true,
                 fileExtensions: extension != null ? new[] { extension } : null,
-                orderBy: SearchOrderBy.Relevance.Instance);
+                orderBy: SearchOrderBy.Relevance.Instance,
+                include: item => wildcard.IsMatch(item.Name));
 
-            return raw
-                .Where(r => r.Item != null && wildcard.IsMatch(r.Item.Name))
-                .Select(r => r.Item!)
-                .ToList();
+            return raw.Select(r => r.Item!).ToList();
         }
 
         #endregion
@@ -933,7 +1000,13 @@ namespace IntelliTect.Dropbox
         private async Task<List<DropboxMember>> ListFolderMembersCoreAsync(string sharedFolderId)
         {
             var result = await _client.Sharing.ListFolderMembersAsync(sharedFolderId);
-            return result.Users.Select(MapUserMember).ToList();
+            var members = result.Users.Select(MapUserMember).ToList();
+            while (!string.IsNullOrEmpty(result.Cursor))
+            {
+                result = await _client.Sharing.ListFolderMembersContinueAsync(result.Cursor);
+                members.AddRange(result.Users.Select(MapUserMember));
+            }
+            return members;
         }
 
         public Task AddFileMemberAsync(string filePath, string email, string accessLevel = "viewer", CancellationToken cancellationToken = default) =>
@@ -957,7 +1030,13 @@ namespace IntelliTect.Dropbox
         private async Task<List<DropboxMember>> ListFileMembersCoreAsync(string filePath)
         {
             var result = await _client.Sharing.ListFileMembersAsync(NormalizePath(filePath));
-            return result.Users.Select(MapUserMember).ToList();
+            var members = result.Users.Select(MapUserMember).ToList();
+            while (!string.IsNullOrEmpty(result.Cursor))
+            {
+                result = await _client.Sharing.ListFileMembersContinueAsync(result.Cursor);
+                members.AddRange(result.Users.Select(MapUserMember));
+            }
+            return members;
         }
 
         private static AccessLevel ParseAccessLevel(string level)
