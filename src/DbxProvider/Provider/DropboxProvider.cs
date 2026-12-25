@@ -69,11 +69,7 @@ namespace DbxProvider.Provider
 
         protected override PSDriveInfo RemoveDrive(PSDriveInfo drive)
         {
-            if (drive is DropboxDriveInfo dbxDrive)
-            {
-                try { dbxDrive.Cache?.Dispose(); } catch { }
-                dbxDrive.Service.Dispose();
-            }
+            (drive as DropboxDriveInfo)?.Dispose();
             return drive;
         }
 
@@ -112,7 +108,7 @@ namespace DbxProvider.Provider
 
         private void WireRateLimitNotifier()
         {
-            if (ResolveDriveInfo() is { } dbx)
+            if (PSDriveInfo is DropboxDriveInfo && ResolveDriveInfo() is { } dbx)
             {
                 dbx.Service.SetRateLimitNotifier(new ProviderRateLimitNotifier(this));
             }
@@ -182,7 +178,8 @@ namespace DbxProvider.Provider
         /// <summary>
         /// Resolves the active <see cref="DropboxDriveInfo"/> for the current
         /// operation. Prefers the operation's <see cref="CmdletProvider.PSDriveInfo"/>,
-        /// but falls back to the provider's registered drives when it is null.
+        /// but falls back to the provider's registered drives when it is null,
+        /// and to the connected drive of the same name when it is disconnected.
         /// PowerShell supplies a null <c>PSDriveInfo</c> when resolving a
         /// provider-qualified path (e.g. an item's <c>PSPath</c>,
         /// <c>DbxProvider\Dropbox::Foo</c>); without this fallback such paths
@@ -193,17 +190,16 @@ namespace DbxProvider.Provider
         /// </summary>
         private DropboxDriveInfo? ResolveDriveInfo()
         {
-            var drives = ProviderInfo?.Drives;
-
             // When the current location is on a drive that was disconnected and connected again,
             // PowerShell can still hand over the disconnected drive. The connected drive of that
             // name may belong to another account, so use that one.
             if (PSDriveInfo is DropboxDriveInfo current)
-                return drives == null || drives.Contains(current, ReferenceEqualityComparer.Instance)
+                return !current.IsDisconnected
                     ? current
-                    : drives.OfType<DropboxDriveInfo>().FirstOrDefault(d =>
+                    : ProviderInfo?.Drives?.OfType<DropboxDriveInfo>().FirstOrDefault(d =>
                         string.Equals(d.Name, current.Name, StringComparison.OrdinalIgnoreCase)) ?? current;
 
+            var drives = ProviderInfo?.Drives;
             if (drives == null)
                 return null;
 

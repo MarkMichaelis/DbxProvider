@@ -38,8 +38,12 @@ namespace DbxProvider.Provider
             Cache = new MetadataCache(Service, accountId, email, options ?? CacheOptions.Default);
         }
 
+        /// <summary>True once the drive is removed. PowerShell can still hand it to the provider.</summary>
+        internal bool IsDisconnected { get; private set; }
+
         public void Dispose()
         {
+            IsDisconnected = true;
             try { Cache?.Dispose(); } catch { }
             try { Service?.Dispose(); } catch { }
         }
