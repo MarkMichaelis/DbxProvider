@@ -1186,33 +1186,34 @@ namespace IntelliTect.Dropbox
         #region Batch Operations
 
         public virtual Task<DropboxBatchRelocationResult> CopyBatchAsync(IEnumerable<(string from, string to)> entries, CancellationToken cancellationToken = default) =>
-            RetryAsync(ct => CopyBatchCoreAsync(entries, ct), cancellationToken);
-
-        private async Task<DropboxBatchRelocationResult> CopyBatchCoreAsync(IEnumerable<(string from, string to)> entries, CancellationToken cancellationToken)
-        {
-            var entryList = entries.ToList();
-            var paths = entryList.Select(e => new RelocationPath(NormalizePath(e.from), NormalizePath(e.to))).ToList();
-            var result = await _client.Files.CopyBatchV2Async(paths);
-            if (result.IsAsyncJobId)
-                return await PollRelocationBatchAsync(result.AsAsyncJobId.Value,
-                    id => _client.Files.CopyBatchCheckV2Async(id), entryList, cancellationToken);
-            // The batch completed synchronously: map its entries directly instead of
-            // dropping them (which previously reported every item as missing output).
-            return MapRelocationEntries(result.AsComplete.Value.Entries, entryList);
-        }
+            RelocateBatchAsync(entries, paths => _client.Files.CopyBatchV2Async(paths),
+                id => _client.Files.CopyBatchCheckV2Async(id), cancellationToken);
 
         public virtual Task<DropboxBatchRelocationResult> MoveBatchAsync(IEnumerable<(string from, string to)> entries, CancellationToken cancellationToken = default) =>
-            RetryAsync(ct => MoveBatchCoreAsync(entries, ct), cancellationToken);
+            RelocateBatchAsync(entries, paths => _client.Files.MoveBatchV2Async(paths),
+                id => _client.Files.MoveBatchCheckV2Async(id), cancellationToken);
 
-        private async Task<DropboxBatchRelocationResult> MoveBatchCoreAsync(IEnumerable<(string from, string to)> entries, CancellationToken cancellationToken)
+        /// <summary>Submits a batch copy or move and waits for its result. A temporary
+        /// error repeats only the request that failed. An error while waiting must not
+        /// submit the batch again, because the second job would fail for each file that
+        /// the first one already copied or moved.</summary>
+        private async Task<DropboxBatchRelocationResult> RelocateBatchAsync(
+            IEnumerable<(string from, string to)> entries,
+            Func<List<RelocationPath>, Task<RelocationBatchV2Launch>> submit,
+            Func<string, Task<RelocationBatchV2JobStatus>> check,
+            CancellationToken cancellationToken)
         {
             var entryList = entries.ToList();
             var paths = entryList.Select(e => new RelocationPath(NormalizePath(e.from), NormalizePath(e.to))).ToList();
-            var result = await _client.Files.MoveBatchV2Async(paths);
-            if (result.IsAsyncJobId)
-                return await PollRelocationBatchAsync(result.AsAsyncJobId.Value,
-                    id => _client.Files.MoveBatchCheckV2Async(id), entryList, cancellationToken);
-            return MapRelocationEntries(result.AsComplete.Value.Entries, entryList);
+            var launch = await RetryAsync(_ => submit(paths), cancellationToken);
+            if (!launch.IsAsyncJobId) return MapRelocationEntries(launch.AsComplete.Value.Entries, entryList);
+
+            while (true)
+            {
+                await Task.Delay(500, cancellationToken).ConfigureAwait(false);
+                var status = await RetryAsync(_ => check(launch.AsAsyncJobId.Value), cancellationToken);
+                if (status.IsComplete) return MapRelocationEntries(status.AsComplete.Value.Entries, entryList);
+            }
         }
 
         /// <summary>
@@ -1414,7 +1415,10 @@ namespace IntelliTect.Dropbox
                 cancellationToken.ThrowIfCancellationRequested();
                 int before = remaining.Count;
                 var outcome = await submitAttempt(remaining, cancellationToken).ConfigureAwait(false);
-                permanentFailures.AddRange(outcome.PermanentFailures);
+                // An earlier attempt whose result is unknown may have deleted the item. So on
+                // a later attempt "not found" means that it is gone, as the caller asked.
+                permanentFailures.AddRange(outcome.PermanentFailures
+                    .Where(f => attempt == 1 || f.Reason != PathNotFoundReason));
                 if (outcome.TransientReason != null) transientReason = outcome.TransientReason;
 
                 int resolved = before - outcome.TransientPaths.Count;
@@ -1652,11 +1656,13 @@ namespace IntelliTect.Dropbox
             public string Reason { get; }
         }
 
+        private const string PathNotFoundReason = "path not found";
+
         private static string DescribeDeleteError(DeleteError error)
         {
             if (error.IsPathLookup && error.AsPathLookup.Value.IsNotFound)
-                return "path not found";
-            return CleanReason(error.ToString());
+                return PathNotFoundReason;
+            return DescribeUnion(error);
         }
 
         /// <summary>
@@ -1676,20 +1682,6 @@ namespace IntelliTect.Dropbox
             }
             r = r.Trim();
             return r.Length == 0 ? "unknown error" : r;
-        }
-
-        private async Task<DropboxBatchRelocationResult> PollRelocationBatchAsync(
-            string jobId, Func<string, Task<RelocationBatchV2JobStatus>> checkFunc,
-            IReadOnlyList<(string from, string to)> entries, CancellationToken cancellationToken)
-        {
-            while (true)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                await Task.Delay(500, cancellationToken).ConfigureAwait(false);
-                var status = await checkFunc(jobId);
-                if (status.IsComplete)
-                    return MapRelocationEntries(status.AsComplete.Value.Entries, entries);
-            }
         }
 
         /// <summary>
@@ -1723,12 +1715,12 @@ namespace IntelliTect.Dropbox
         private static string DescribeRelocationError(RelocationBatchErrorEntry error)
         {
             if (error.IsRelocationError)
-                return error.AsRelocationError.Value.ToString() ?? "relocation error";
+                return DescribeUnion(error.AsRelocationError.Value);
             if (error.IsInternalError)
                 return "internal error";
             if (error.IsTooManyWriteOperations)
                 return "too many write operations";
-            return error.ToString() ?? "unknown error";
+            return DescribeUnion(error);
         }
 
         #endregion
@@ -1789,6 +1781,18 @@ namespace IntelliTect.Dropbox
             unionValue == null ? null
                 : string.Concat(unionValue.GetType().Name.Select((c, i) =>
                     char.IsUpper(c) ? (i == 0 ? "" : "_") + char.ToLowerInvariant(c) : c.ToString()));
+
+        /// <summary>Describes an SDK error the way Dropbox's own error summary does: the
+        /// name of the value, then the name of each value inside it, such as
+        /// <c>to/conflict/file</c>.</summary>
+        private static string DescribeUnion(object unionValue)
+        {
+            var inner = unionValue.GetType().GetProperty("Value")?.GetValue(unionValue);
+            // The SDK nests the class of each union value in the class of the union.
+            return inner?.GetType() is { IsNested: true, Namespace: "Dropbox.Api.Files" }
+                ? $"{TagOf(unionValue)}/{DescribeUnion(inner)}"
+                : TagOf(unionValue)!;
+        }
 
         private static DropboxItem MapMetadataToItem(Metadata metadata)
         {
