@@ -27,10 +27,11 @@ public sealed class MetadataCacheRemovalTests : IDisposable
         }
     }
 
-    private MetadataCache OpenCache(FakeListServiceClient service) =>
+    private MetadataCache OpenCache(FakeListServiceClient service, int budget = 100) =>
         new(service, "acct", "user@example.com", new CacheOptions
         {
             Enabled = true,
+            MaxInMemoryEntries = budget,
             RootDirectoryOverride = _tempRoot,
             FlushIntervalSeconds = 0
         });
@@ -42,16 +43,17 @@ public sealed class MetadataCacheRemovalTests : IDisposable
         new() { Path = path, Name = path.Split('/').Last(), IsFolder = false, Id = "id:" + path };
 
     /// <summary>A tree in which "/A_" has siblings whose names would match it as a
-    /// text prefix ("/A_x") or as a database wildcard ("/ABC").</summary>
+    /// text prefix ("/A_x", "/A_ x") or as a database wildcard ("/ABC").</summary>
     private static FakeListServiceClient SampleService() => new(new[]
     {
         Folder("/A_"), File("/A_/file.txt"), Folder("/A_/Sub"), File("/A_/Sub/deep.txt"),
         Folder("/A_x"), File("/A_x/keep1.txt"),
+        Folder("/A_ x"), File("/A_ x/keep3.txt"),
         Folder("/ABC"), File("/ABC/keep2.txt")
     });
 
     private static readonly string[] SiblingPaths =
-        { "/A_x", "/A_x/keep1.txt", "/ABC", "/ABC/keep2.txt" };
+        { "/A_x", "/A_x/keep1.txt", "/A_ x", "/A_ x/keep3.txt", "/ABC", "/ABC/keep2.txt" };
 
     private static List<string> CachedPaths(MetadataCache cache) =>
         cache.FindItems(_ => true).Select(i => i.Path).ToList();
@@ -189,7 +191,39 @@ public sealed class MetadataCacheRemovalTests : IDisposable
             return Task.CompletedTask;
         });
 
-        paths.Should().BeEquivalentTo("/A_x", "/A_x/keep1.txt", "/ABC");
+        paths.Should().BeEquivalentTo("/A_x", "/A_x/keep1.txt", "/A_ x", "/A_ x/keep3.txt", "/ABC");
+    }
+
+    [Fact]
+    public async Task LocalChanges_MemoryFull_ReachFoldersThatAreOnlyOnDisk()
+    {
+        var service = SampleService();
+        using (var first = OpenCache(service))
+        {
+            await first.BuildAsync("/");
+        }
+
+        using var cache = OpenCache(service, budget: 1);
+        cache.ApplyLocalAdd(File("/ABC/new.txt"));
+        cache.ApplyLocalRemove("/A_x/keep1.txt");
+        cache.ApplyLocalRemove("/A_/Sub");
+
+        CachedPaths(cache).Should().BeEquivalentTo("/A_", "/A_/file.txt", "/A_x",
+            "/A_ x", "/A_ x/keep3.txt", "/ABC", "/ABC/keep2.txt", "/ABC/new.txt");
+    }
+
+    [Fact]
+    public async Task ApplyLocalRemove_FolderMissingFromItsParent_StillDropsTheSubtree()
+    {
+        using var cache = OpenCache(SampleService());
+        await cache.BuildAsync("/");
+        cache.TryGet("/", out var root).Should().BeTrue();
+        root!.Items.RemoveAll(i => i.Path == "/A_");
+        root.Dirty = true;
+
+        cache.ApplyLocalRemove(@"\A_");
+
+        CachedPaths(cache).Should().BeEquivalentTo(SiblingPaths);
     }
 
     [Fact]
