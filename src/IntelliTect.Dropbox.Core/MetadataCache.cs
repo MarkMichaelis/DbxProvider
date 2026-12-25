@@ -730,6 +730,9 @@ namespace IntelliTect.Dropbox
 
             if (TryLoadFromDisk(key, out var loaded) && loaded != null)
             {
+                // Counts as used now, so that a full cache does not evict it at once and
+                // lose a change that the caller makes to it.
+                loaded.LastUsedUtc = DateTime.UtcNow;
                 _entries[key] = loaded;
                 EvictIfOverBudget();
                 entry = loaded;
