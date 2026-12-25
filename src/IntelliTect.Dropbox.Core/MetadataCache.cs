@@ -157,9 +157,11 @@ namespace IntelliTect.Dropbox
         public int Count => _entries.Count;
 
         /// <summary>Total number of entries persisted to the database (the
-        /// authoritative, unbounded cache size).</summary>
+        /// authoritative, unbounded cache size). Saves unsaved changes first, so
+        /// that a folder that was only just listed counts.</summary>
         public int PersistedCount()
         {
+            Flush();
             lock (_diskLock)
             {
                 using var cmd = _db.CreateCommand();
