@@ -1393,9 +1393,10 @@ namespace IntelliTect.Dropbox
         /// <see cref="MaxTransientDeleteAttempts"/> times. Paths still contended after
         /// the budget are returned as failures so the caller re-queues them on the
         /// next run -- no special action required. Permanent failures pass straight
-        /// through. <paramref name="onItemsProcessed"/> is invoked after every attempt
+        /// through, except that a path that is gone on a later attempt counts as deleted.
+        /// <paramref name="onItemsProcessed"/> is invoked after every attempt
         /// with the number of paths that reached a terminal state in that attempt --
-        /// both successful deletes and permanent failures such as already-gone paths --
+        /// both successful deletes and permanent failures such as forbidden paths --
         /// so callers see progress climb as the batch resolves rather than waiting for
         /// the whole batch. Only the transient remainder being retried is withheld.
         /// </summary>
