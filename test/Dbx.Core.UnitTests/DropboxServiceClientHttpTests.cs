@@ -165,4 +165,27 @@ public class DropboxServiceClientHttpTests
         uploads.Should().HaveCount(2);
         uploads[1].Body.Should().Equal(bytes, "a retried attempt must send the file from the start");
     }
+
+    [Fact]
+    public async Task ListFolderContinueRawAsync_SamePathTwiceInOnePage_KeepsTheLastState()
+    {
+        const string File = "{{\".tag\": \"file\", \"name\": \"{0}\", \"id\": \"id:aaaaaaaaaa\", \"path_lower\": \"{1}\", " +
+            "\"path_display\": \"{1}\", \"client_modified\": \"2026-01-01T00:00:00Z\", " +
+            "\"server_modified\": \"2026-01-01T00:00:00Z\", \"rev\": \"a1c10ce0dd78\", \"size\": 1}}";
+        const string Deleted = "{{\".tag\": \"deleted\", \"name\": \"{0}\", \"path_lower\": \"{1}\", \"path_display\": \"{1}\"}}";
+        var entries = string.Join(",",
+            string.Format(File, "old.txt", "/gone/old.txt"),
+            string.Format(File, "keep.txt", "/gone2/keep.txt"),
+            string.Format(Deleted, "gone", "/gone"),
+            string.Format(Deleted, "back.txt", "/back.txt"),
+            string.Format(File, "back.txt", "/back.txt"));
+        var handler = new StubHandler((_, _) => Json(HttpStatusCode.OK,
+            $"{{\"entries\": [{entries}], \"cursor\": \"next\", \"has_more\": false}}"));
+
+        var delta = await Client(handler).ListFolderContinueRawAsync("start");
+
+        delta.Removes.Should().Equal("/gone", "/back.txt");
+        delta.AddsOrUpdates.Select(i => i.Path).Should().Equal("/gone2/keep.txt", "/back.txt");
+        delta.NewCursor.Should().Be("next");
+    }
 }

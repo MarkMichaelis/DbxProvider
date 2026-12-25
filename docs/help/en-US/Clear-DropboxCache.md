@@ -21,8 +21,10 @@ Clear-DropboxCache [[-Path] <String>] [-DriveName <String>] [-ProgressAction <Ac
 ## DESCRIPTION
 
 Drops the cached snapshot+cursor for a path (or every path if `-Path`
-is omitted) and deletes the corresponding on-disk JSON file. The next
+is omitted) from memory and from the cache database. The next
 `Get-ChildItem` against the affected path performs a full enumeration.
+The next `Build-DropboxCache` for that path (or for any path if `-Path` is
+omitted) builds it again.
 
 ## EXAMPLES
 

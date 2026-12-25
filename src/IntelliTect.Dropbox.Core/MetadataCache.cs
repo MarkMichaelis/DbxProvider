@@ -753,7 +753,9 @@ namespace IntelliTect.Dropbox
                 await ValidateAsync(e, cancellationToken);
         }
 
-        /// <summary>Drop a path's entry (or all entries if null) from memory and disk.</summary>
+        /// <summary>Drop a path's entry (or all entries if null) from memory and disk,
+        /// together with its record of a completed build, so the next build fills it
+        /// again.</summary>
         public void Clear(string? path = null)
         {
             if (path == null)
@@ -765,12 +767,14 @@ namespace IntelliTect.Dropbox
                     cmd.CommandText = "DELETE FROM entries;";
                     cmd.ExecuteNonQuery();
                 }
+                ClearBuildProgress();
                 return;
             }
 
             var key = MakeKey(path);
             _entries.TryRemove(key, out _);
             DeleteRow(key);
+            ClearBuildProgress(path);
         }
 
         // ----- incremental sync (account-wide delta cursor) -------------------
@@ -836,10 +840,10 @@ namespace IntelliTect.Dropbox
                     return result;
                 }
 
+                foreach (var removed in delta.Removes)
+                    if (RemoveCachedItem(removed)) result.Removed++;
                 foreach (var item in delta.AddsOrUpdates)
                     if (ApplyDeltaAdd(item)) result.Added++;
-                foreach (var removed in delta.Removes)
-                    if (ApplyDeltaRemove(removed)) result.Removed++;
 
                 cursor = delta.NewCursor;
                 result.Pages++;
@@ -866,29 +870,39 @@ namespace IntelliTect.Dropbox
             return true;
         }
 
-        /// <summary>Applies one delta remove (a lowercased path) by dropping the
-        /// item from its parent folder's entry and deleting the path's own entry
-        /// when it was a cached folder. Returns <c>true</c> when an item was removed
-        /// from a parent entry.</summary>
-        private bool ApplyDeltaRemove(string loweredPath)
+        /// <summary>Removes one item that no longer exists in Dropbox: from its parent
+        /// folder's entry, hydrating the parent from disk when necessary, and, when it
+        /// was a cached folder, with the entries of its whole subtree. Dropbox reports
+        /// a deleted folder once, without its contents. Returns <c>true</c> when an item
+        /// was removed from a parent entry. The account root itself is never removed.</summary>
+        private bool RemoveCachedItem(string path)
         {
-            var changed = false;
-            var parent = ParentOf(loweredPath) ?? "";
+            var parent = ParentOf(path);
+            if (parent == null) return false;
+
+            var key = MakeKey(path);
             if (TryGet(parent, out var entry) && entry != null)
+                return RemoveFromEntry(entry, key);
+
+            DeleteSubtree(key);
+            return false;
+        }
+
+        /// <summary>Drops the item with the given key from a folder's entry, together
+        /// with the item's cached subtree unless it is known to be a file. Returns
+        /// <c>true</c> when the entry held the item.</summary>
+        private bool RemoveFromEntry(Entry entry, string key)
+        {
+            var index = entry.Items.FindIndex(i => (i.Path ?? "").ToLowerInvariant() == key);
+            var isFile = index >= 0 && !entry.Items[index].IsFolder;
+            if (index >= 0)
             {
-                var before = entry.Items.Count;
-                entry.Items.RemoveAll(i => (i.Path ?? "").ToLowerInvariant() == loweredPath);
-                if (entry.Items.Count != before)
-                {
-                    entry.Dirty = true;
-                    changed = true;
-                }
+                entry.Items.RemoveAt(index);
+                entry.Dirty = true;
             }
 
-            var key = MakeKey(loweredPath);
-            _entries.TryRemove(key, out _);
-            DeleteRow(key);
-            return changed;
+            if (!isFile) DeleteSubtree(key);
+            return index >= 0;
         }
 
         // ----- write-through ---------------------------------------------------
@@ -908,26 +922,23 @@ namespace IntelliTect.Dropbox
         /// <summary>
         /// Apply a known local mutation to the parent folder's cached entry
         /// without invalidating it. Cheaper than <see cref="InvalidateParent"/>
-        /// because the next read still only does a tiny continue() call.
+        /// because the next read still only does a tiny continue() call. A parent
+        /// that is stored but not resident is hydrated first, so that a search of
+        /// the cache sees the change.
         /// </summary>
         public void ApplyLocalAdd(DropboxItem item)
         {
             var parent = ParentOf(item.Path);
             if (parent == null) return;
-            if (!_entries.TryGetValue(MakeKey(parent), out var entry)) return;
+            if (!TryGet(parent, out var entry) || entry == null) return;
             ApplyAddTo(entry, item);
             entry.Dirty = true;
         }
 
-        public void ApplyLocalRemove(string path)
-        {
-            var parent = ParentOf(path);
-            if (parent == null) return;
-            if (!_entries.TryGetValue(MakeKey(parent), out var entry)) return;
-            var lowered = (path ?? "").ToLowerInvariant();
-            entry.Items.RemoveAll(i => (i.Path ?? "").ToLowerInvariant() == lowered);
-            entry.Dirty = true;
-        }
+        /// <summary>Removes a locally deleted or moved item, and everything below it,
+        /// from the cache. Accepts every path form that the service accepts, such as
+        /// the backslash paths of the PowerShell drive.</summary>
+        public void ApplyLocalRemove(string path) => RemoveCachedItem(path);
 
         // ----- internals ------------------------------------------------------
 
@@ -953,9 +964,8 @@ namespace IntelliTect.Dropbox
                     break;
                 }
 
+                foreach (var rm in delta.Removes) RemoveFromEntry(entry, rm);
                 foreach (var add in delta.AddsOrUpdates) ApplyAddTo(entry, add);
-                foreach (var rm in delta.Removes)
-                    entry.Items.RemoveAll(i => (i.Path ?? "").ToLowerInvariant() == rm);
 
                 entry.Cursor = delta.NewCursor;
                 entry.LastValidatedUtc = DateTime.UtcNow;
@@ -966,11 +976,15 @@ namespace IntelliTect.Dropbox
         }
 
         /// <summary>Replaces an entry's items and cursor from a fresh
-        /// non-recursive listing of its path.</summary>
+        /// non-recursive listing of its path, and drops the cached subtree of every
+        /// folder that the listing no longer holds.</summary>
         private async Task RefreshFromServerAsync(Entry entry, CancellationToken cancellationToken)
         {
             var (items, newCursor) = await _service.ListFolderWithCursorAsync(
                 entry.Path, cancellationToken: cancellationToken);
+            var listed = new HashSet<string>(items.Select(i => MakeKey(i.Path)));
+            foreach (var folder in entry.Items.Where(i => i.IsFolder && !listed.Contains(MakeKey(i.Path))))
+                DeleteSubtree(MakeKey(folder.Path));
             entry.Items = items.ToList();
             entry.Cursor = newCursor;
             entry.LastValidatedUtc = DateTime.UtcNow;
@@ -1157,6 +1171,31 @@ namespace IntelliTect.Dropbox
                 using var cmd = _db.CreateCommand();
                 cmd.CommandText = "DELETE FROM entries WHERE path_lower = $k;";
                 cmd.Parameters.AddWithValue("$k", key);
+                cmd.ExecuteNonQuery();
+            }
+        }
+
+        /// <summary>Drops a folder's entry and those of all its descendants from
+        /// memory and from the database. The descendants are every key from "folder/"
+        /// up to, but not including, "folder0" ('0' follows '/'), a range that the
+        /// database finds through its index.</summary>
+        private void DeleteSubtree(string key)
+        {
+            var prefix = key + "/";
+            foreach (var resident in _entries.Keys)
+            {
+                if (resident == key || resident.StartsWith(prefix, StringComparison.Ordinal))
+                    _entries.TryRemove(resident, out _);
+            }
+
+            lock (_diskLock)
+            {
+                using var cmd = _db.CreateCommand();
+                cmd.CommandText =
+                    "DELETE FROM entries WHERE path_lower = $k OR (path_lower >= $from AND path_lower < $to);";
+                cmd.Parameters.AddWithValue("$k", key);
+                cmd.Parameters.AddWithValue("$from", prefix);
+                cmd.Parameters.AddWithValue("$to", key + "0");
                 cmd.ExecuteNonQuery();
             }
         }
