@@ -35,7 +35,7 @@ namespace DbxProvider.Cmdlets
                     WriteObject(content);
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 WriteError(new ErrorRecord(ex, "GetPreviewFailed",
                     ErrorCategory.ReadError, Path));
@@ -83,7 +83,7 @@ namespace DbxProvider.Cmdlets
                     WriteObject(content);
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 WriteError(new ErrorRecord(ex, "GetThumbnailFailed",
                     ErrorCategory.ReadError, Path));

@@ -26,6 +26,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Dbx.Core.UnitTests" />
+    <InternalsVisibleTo Include="DbxProvider.ProviderHostTests" />
     <InternalsVisibleTo Include="DbxProvider" />
     <InternalsVisibleTo Include="DbxProvider.UnitTests" />
     <InternalsVisibleTo Include="DbxProvider.FunctionalTests" />

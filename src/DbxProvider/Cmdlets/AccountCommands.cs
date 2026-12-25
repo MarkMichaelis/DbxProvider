@@ -29,7 +29,7 @@ namespace DbxProvider.Cmdlets
                     WriteObject(account);
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 WriteError(new ErrorRecord(ex, "GetAccountFailed",
                     ErrorCategory.ReadError, AccountId));
@@ -50,7 +50,7 @@ namespace DbxProvider.Cmdlets
                 var usage = Run(ct => service.GetSpaceUsageAsync(cancellationToken: ct));
                 WriteObject(usage);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 WriteError(new ErrorRecord(ex, "GetSpaceUsageFailed",
                     ErrorCategory.ReadError, null));

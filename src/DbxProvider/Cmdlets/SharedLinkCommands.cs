@@ -29,7 +29,7 @@ namespace DbxProvider.Cmdlets
                 var link = Run(ct => service.CreateSharedLinkAsync(Path, Visibility, Expires, cancellationToken: ct));
                 WriteObject(link);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 WriteError(new ErrorRecord(ex, "CreateSharedLinkFailed",
                     ErrorCategory.WriteError, Path));
@@ -70,7 +70,7 @@ namespace DbxProvider.Cmdlets
                     }
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 WriteError(new ErrorRecord(ex, "GetSharedLinkFailed",
                     ErrorCategory.ReadError, Path));
@@ -97,7 +97,7 @@ namespace DbxProvider.Cmdlets
                     WriteVerbose($"Revoked shared link: {Url}");
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 WriteError(new ErrorRecord(ex, "RevokeSharedLinkFailed",
                     ErrorCategory.WriteError, Url));

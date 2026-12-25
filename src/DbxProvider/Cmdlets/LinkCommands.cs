@@ -21,7 +21,7 @@ namespace DbxProvider.Cmdlets
                 var link = Run(ct => service.GetTemporaryLinkAsync(Path, cancellationToken: ct));
                 WriteObject(link);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 WriteError(new ErrorRecord(ex, "GetTemporaryLinkFailed",
                     ErrorCategory.ReadError, Path));
@@ -49,7 +49,7 @@ namespace DbxProvider.Cmdlets
                 WriteObject(result);
                 WriteVerbose($"Save URL job: {result}");
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
                 WriteError(new ErrorRecord(ex, "SaveUrlFailed",
                     ErrorCategory.WriteError, Url));

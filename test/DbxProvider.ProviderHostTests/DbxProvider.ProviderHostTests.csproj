@@ -24,4 +24,9 @@
     <ProjectReference Include="..\..\src\DbxProvider\DbxProvider.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The stubbed Dropbox endpoint is shared, not copied, so both projects test against the same one. -->
+    <Compile Include="..\Dbx.Core.UnitTests\DropboxStub.cs" Link="DropboxStub.cs" />
+  </ItemGroup>
+
 </Project>
