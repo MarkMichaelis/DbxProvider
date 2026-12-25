@@ -8,6 +8,7 @@ using Xunit;
 
 namespace Dbx.Core.UnitTests;
 
+[Collection("RateLimitSimulator")]
 public class RateLimitRetryTests
 {
     private sealed class FakeDelay : IDelay
