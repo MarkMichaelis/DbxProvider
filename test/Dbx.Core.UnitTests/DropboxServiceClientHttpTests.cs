@@ -21,6 +21,7 @@ namespace Dbx.Core.UnitTests;
 /// SDK really produces: "path not found" is recognized only when Dropbox says so,
 /// and a version upload is sent in update-if-rev mode and resent whole on retry.
 /// </summary>
+[Collection(UploadSessionCollection.Name)]
 public class DropboxServiceClientHttpTests
 {
     private sealed class StubHandler : HttpMessageHandler
