@@ -576,9 +576,9 @@ namespace IntelliTect.Dropbox
             SearchOrderBy? orderBy = null,
             Func<DropboxItem, bool>? include = null)
         {
+            // With a filter, ask for full pages, because any number of the hits may not pass it.
             var options = new SearchOptions(
                 path: string.IsNullOrEmpty(path) ? null : NormalizePath(path),
-                // With a filter, ask for full pages, because any number of the hits may not pass it.
                 maxResults: (ulong)(include == null ? Math.Min(maxResults, MaxSearchPageSize) : MaxSearchPageSize),
                 orderBy: orderBy,
                 fileStatus: fileStatus,
