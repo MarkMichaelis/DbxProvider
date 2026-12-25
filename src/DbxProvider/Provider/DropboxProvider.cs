@@ -7,6 +7,7 @@ using System.Management.Automation;
 using System.Management.Automation.Provider;
 using System.Threading;
 using System.Threading.Tasks;
+using Dropbox.Api.Files;
 using IntelliTect.Dropbox;
 
 namespace DbxProvider.Provider
@@ -322,8 +323,11 @@ namespace DbxProvider.Provider
 
                 return Run(ct => service.ItemExistsAsync(path, cancellationToken: ct));
             }
-            catch
+            catch (Exception ex) when (ex is not PipelineStoppedException)
             {
+                // PowerShell needs an answer, but "no" alone would say that the item is missing.
+                WriteError(new ErrorRecord(ex, "ItemExistsFailed",
+                    ErrorCategory.ReadError, path));
                 return false;
             }
         }
@@ -437,7 +441,9 @@ namespace DbxProvider.Provider
                     : Run(ct => service.ListFolderAsync(path, cancellationToken: ct));
                 return items.Count > 0;
             }
-            catch
+            // Let any other failure end the command: Remove-Item asks before it deletes a folder
+            // with items, and would skip that question if an unanswered listing counted as empty.
+            catch (Exception ex) when (DropboxServiceClient.IsNoFolder(ex))
             {
                 return false;
             }
@@ -620,13 +626,22 @@ namespace DbxProvider.Provider
                         WriteDropboxItemObject(item, item.Path.Replace('/', '\\').TrimStart('\\'), true);
                     }
                 }
+                else if (!string.IsNullOrEmpty(itemTypeName) &&
+                    !string.Equals(itemTypeName, "File", StringComparison.OrdinalIgnoreCase))
+                {
+                    WriteError(new ErrorRecord(
+                        new ArgumentException($"Dropbox has no item type '{itemTypeName}'. Use File or Directory."),
+                        "UnknownItemType", ErrorCategory.InvalidArgument, path));
+                }
                 else
                 {
                     if (ShouldProcess(path, "Create file"))
                     {
                         var content = newItemValue?.ToString() ?? "";
                         using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(content));
-                        var item = Run(ct => service.UploadAsync(path, stream, cancellationToken: ct));
+                        // Without -Force, Dropbox refuses the upload when another file is already there.
+                        WriteMode mode = Force ? WriteMode.Overwrite.Instance : WriteMode.Add.Instance;
+                        var item = Run(ct => service.UploadAsync(path, stream, mode, cancellationToken: ct));
                         GetCache()?.ApplyLocalAdd(item);
                         WriteDropboxItemObject(item, item.Path.Replace('/', '\\').TrimStart('\\'), false);
                     }

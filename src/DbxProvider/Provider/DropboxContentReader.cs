@@ -46,7 +46,8 @@ namespace DbxProvider.Provider
 
             if (_reader == null) return result;
 
-            for (long i = 0; i < readCount; i++)
+            // Zero or less means every line, as Get-Content -ReadCount 0 asks for.
+            for (long i = 0; readCount <= 0 || i < readCount; i++)
             {
                 var line = _reader.ReadLine();
                 if (line == null) break;
