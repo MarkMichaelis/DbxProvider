@@ -209,17 +209,21 @@ public sealed class CredentialCmdletTests : IDisposable
         Assert.Equal("first-token", saved.RefreshToken);
     }
 
-    [Fact]
-    public void Set_ANewEmailForAnotherApp_DoesNotTakeOverAnAccountWithoutAnEmail()
+    [Theory]
+    [InlineData("-AppKey first-key", "-AppKey second-key")]
+    [InlineData("-AppKey first-key", "-RefreshToken second-token")]
+    [InlineData("-AppKey first-key", "-AppKey first-key -RefreshToken second-token")] // Two accounts of one app.
+    [InlineData("", "-AppKey second-key -RefreshToken second-token")]
+    public void Set_ANewEmailForAnotherAccount_DoesNotTakeOverAnAccountWithoutAnEmail(string first, string second)
     {
-        RunWithoutErrors("Set-DropboxCredential -AppKey first-key -AppSecret first-secret -RefreshToken first-token");
+        RunWithoutErrors($"Set-DropboxCredential {first} -RefreshToken first-token");
 
-        var error = Assert.Single(Run("Set-DropboxCredential -Account second@example.com -AppKey second-key").Errors);
+        var error = Assert.Single(Run($"Set-DropboxCredential -Account second@example.com {second}").Errors);
 
         Assert.StartsWith("AnotherAccountIsPending", error.FullyQualifiedErrorId);
         var saved = Assert.Single(CredentialStore.ListAccounts()).Account;
         Assert.Null(saved.Email);
-        Assert.Equal("first-key", saved.AppKey);
+        Assert.NotEqual("second-key", saved.AppKey);
         Assert.Equal("first-token", saved.RefreshToken);
     }
 

@@ -181,12 +181,12 @@ namespace DbxProvider.Cmdlets
                 else if (hasCredentials && Account!.Contains('@'))
                 {
                     // An account without an accountId waits under one shared key for its first
-                    // sign-in. One without an email is another account when its app differs.
+                    // sign-in. One without an email is another account when its app or its
+                    // refresh token differs: two accounts can use the same app.
                     var pending = CredentialStore.ListAccounts().FirstOrDefault(e =>
                         string.IsNullOrEmpty(e.Account.AccountId) &&
                         (!string.IsNullOrEmpty(e.Account.Email) ||
-                         (!string.IsNullOrEmpty(AppKey) && !string.IsNullOrEmpty(e.Account.AppKey) &&
-                          !string.Equals(e.Account.AppKey, AppKey, StringComparison.Ordinal))));
+                         Differ(AppKey, e.Account.AppKey) || Differ(RefreshToken, e.Account.RefreshToken)));
                     if (pending != null)
                     {
                         WriteError(new ErrorRecord(
@@ -225,6 +225,11 @@ namespace DbxProvider.Cmdlets
                 WriteWarning(CredentialStore.LastSaveWarning);
             WriteVerbose($"Credentials saved to {CredentialStore.CredentialFilePath}.");
         }
+
+        /// <summary>True when both values are given and are not the same.</summary>
+        private static bool Differ(string? given, string? saved) =>
+            !string.IsNullOrEmpty(given) && !string.IsNullOrEmpty(saved) &&
+            !string.Equals(given, saved, StringComparison.Ordinal);
     }
 
     /// <summary>Removes saved Dropbox credentials.</summary>

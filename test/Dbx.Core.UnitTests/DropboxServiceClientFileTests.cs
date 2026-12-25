@@ -139,6 +139,20 @@ public class DropboxServiceClientFileTests
     }
 
     [Fact]
+    public async Task Restore_WithARateLimitInBetween_DoesNotStartItsWaitsAgain()
+    {
+        var stub = new DropboxStub((_, n) => n == 5
+            ? DropboxStub.Json((HttpStatusCode)429,
+                "{\"error_summary\": \"too_many_requests/..\", \"error\": {\"reason\": {\".tag\": \"too_many_requests\"}, \"retry_after\": 1}}")
+            : DropboxStub.Error(RestoreInProgress));
+
+        var act = () => stub.Client.RestoreAsync("/a.txt", "0123456789abc");
+
+        await act.Should().ThrowAsync<ApiException<RestoreError>>();
+        stub.To("files/restore").Should().HaveCount(9); // The 8 of a restore that never ends, and the rate limit.
+    }
+
+    [Fact]
     public async Task Restore_OfAnInvalidRevision_IsNotTriedAgain()
     {
         var stub = new DropboxStub((_, _) => DropboxStub.Error("{\".tag\": \"invalid_revision\"}"));
