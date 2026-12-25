@@ -282,6 +282,75 @@ public class ApiCmdletTests
         Assert.Contains("next", Assert.Single(stub.To("list_folders/continue")).Text);
     }
 
+    // ---- Search ----
+
+    private const string Found =
+        "{\"has_more\": false, \"matches\": [{\"match_type\": {\".tag\": \"file_content\"}, \"metadata\": {\".tag\": \"metadata\", \"metadata\": " +
+        "{\".tag\": \"file\", \"name\": \"plan.txt\", \"id\": \"id:a4ayc_80_OEAAAAAAAAAXw\", \"client_modified\": \"2024-01-02T03:04:05Z\", " +
+        "\"server_modified\": \"2024-01-03T03:04:05Z\", \"rev\": \"0123456789abc\", \"size\": 7, \"path_display\": \"/A/plan.txt\"}}}]}";
+
+    [Theory]
+    [InlineData("", "path=;max_results=100;order_by..tag=relevance;file_status..tag=active;filename_only=False")]
+    [InlineData("-Path Dbx:\\A -MaxResults 5 -FilenameOnly", "path=/A;max_results=5;filename_only=True")]
+    [InlineData("-FileStatus Deleted -OrderBy LastModifiedTime", "file_status..tag=deleted;order_by..tag=last_modified_time")]
+    [InlineData("-FileExtensions pdf,docx", "file_extensions.0=pdf;file_extensions.1=docx")]
+    [InlineData("-FileCategory Image,Document,Pdf,Spreadsheet,Presentation", "file_categories.0..tag=image;file_categories.1..tag=document;" +
+        "file_categories.2..tag=pdf;file_categories.3..tag=spreadsheet;file_categories.4..tag=presentation")]
+    [InlineData("-FileCategory Audio,Video,Folder,Paper,Others", "file_categories.0..tag=audio;file_categories.1..tag=video;" +
+        "file_categories.2..tag=folder;file_categories.3..tag=paper;file_categories.4..tag=others")]
+    public void SearchDropbox_NoCache_SendsItsFilters(string arguments, string expected)
+    {
+        var (stub, result) = Run("Search-Dropbox budget -NoCache " + arguments, "search_v2", Found);
+
+        Assert.Empty(result.Errors);
+        var item = Assert.Single(result.Output);
+        Assert.Equal("Content", item.Properties["MatchType"].Value);
+        var sent = JsonDocument.Parse(Assert.Single(Sent(stub)).Text).RootElement;
+        Assert.Equal("budget", sent.GetProperty("query").GetString());
+        var options = sent.GetProperty("options");
+        foreach (var pair in expected.Split(';').Select(p => p.Split('=', 2)))
+        {
+            if (pair[1].Length == 0) Assert.False(options.TryGetProperty(pair[0], out _));
+            else Assert.Equal(pair[1], Value(options, pair[0]));
+        }
+    }
+
+    [Theory]
+    [InlineData("-FileStatus Deleted -FileCategory Pdf", "-FileCategory, -FileStatus")]
+    [InlineData("", null)]
+    public void SearchDropbox_NoCacheWithAWildcard_SaysWhichFiltersItIgnores(string arguments, string? ignored)
+    {
+        var (_, result) = Run("Search-Dropbox 'plan*' -NoCache " + arguments, "search_v2", Found);
+
+        Assert.Empty(result.Errors);
+        Assert.Single(result.Output);
+        if (ignored == null) Assert.Empty(result.Warnings);
+        else Assert.EndsWith($"Ignored: {ignored}.", Assert.Single(result.Warnings));
+    }
+
+    // ---- Disconnect ----
+
+    [Fact]
+    public void DisconnectDropbox_RemovesTheDropboxDrive()
+    {
+        var result = ProviderHost.Run(Stub((_, _) => DropboxStub.Ok("{}")).Client,
+            "Disconnect-Dropbox Dbx; [bool](Get-PSDrive Dbx -ErrorAction Ignore)");
+
+        Assert.Empty(result.Errors);
+        Assert.Equal(false, Assert.Single(result.Output).BaseObject);
+    }
+
+    [Fact]
+    public void DisconnectDropbox_LeavesAnotherKindOfDrive()
+    {
+        var result = ProviderHost.Run(Stub((_, _) => DropboxStub.Ok("{}")).Client,
+            "New-PSDrive Other FileSystem ([IO.Path]::GetTempPath()) -Scope Global | Out-Null; " +
+            "Disconnect-Dropbox Other; [bool](Get-PSDrive Other -ErrorAction Ignore)");
+
+        Assert.Contains("DisconnectFailed", Assert.Single(result.Errors).FullyQualifiedErrorId);
+        Assert.Equal(true, Assert.Single(result.Output).BaseObject);
+    }
+
     // ---- Files ----
 
     [Theory]

@@ -145,6 +145,17 @@ namespace DbxProvider.Cmdlets
 
             if (ContainsWildcard(Query))
             {
+                var ignored = new[]
+                    {
+                        nameof(FileCategory), nameof(FileExtensions), nameof(FileStatus),
+                        nameof(OrderBy), nameof(IncludeHighlights),
+                    }
+                    .Where(MyInvocation.BoundParameters.ContainsKey)
+                    .Select(name => "-" + name)
+                    .ToArray();
+                if (ignored.Length > 0)
+                    WriteWarning($"A query with a wildcard matches active files by name only. Ignored: {string.Join(", ", ignored)}.");
+
                 var items = Run(ct => service.SearchByFilenameAsync(Query, Path, MaxResults, cancellationToken: ct));
                 foreach (var item in items)
                     WriteObject(new DropboxSearchResult { MatchType = "Filename", Item = item });
