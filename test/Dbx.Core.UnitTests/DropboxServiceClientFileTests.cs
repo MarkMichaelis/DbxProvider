@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -142,8 +143,7 @@ public class DropboxServiceClientFileTests
     public async Task Restore_WithARateLimitInBetween_DoesNotStartItsWaitsAgain()
     {
         var stub = new DropboxStub((_, n) => n == 5
-            ? DropboxStub.Json((HttpStatusCode)429,
-                "{\"error_summary\": \"too_many_requests/..\", \"error\": {\"reason\": {\".tag\": \"too_many_requests\"}, \"retry_after\": 1}}")
+            ? RateLimited()
             : DropboxStub.Error(RestoreInProgress));
 
         var act = () => stub.Client.RestoreAsync("/a.txt", "0123456789abc");
@@ -151,6 +151,34 @@ public class DropboxServiceClientFileTests
         await act.Should().ThrowAsync<ApiException<RestoreError>>();
         stub.To("files/restore").Should().HaveCount(9); // The 8 of a restore that never ends, and the rate limit.
     }
+
+    [Fact]
+    public async Task Restore_WithARateLimitInBetween_KeepsOneTimeLimitForAllWaits()
+    {
+        var saved = Environment.GetEnvironmentVariable("DBX_RETRY_MAX_ELAPSED_SECONDS");
+        Environment.SetEnvironmentVariable("DBX_RETRY_MAX_ELAPSED_SECONDS", "2");
+        try
+        {
+            var stub = new DropboxStub((_, n) =>
+            {
+                if (n == 1) return DropboxStub.Error(RestoreInProgress);
+                Thread.Sleep(1200); // The limit counts real time. One more wait of a second does not fit in it.
+                return RateLimited();
+            });
+
+            var act = () => stub.Client.RestoreAsync("/a.txt", "0123456789abc");
+
+            await act.Should().ThrowAsync<RetryBudgetExhaustedException>();
+            stub.To("files/restore").Should().HaveCount(2);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("DBX_RETRY_MAX_ELAPSED_SECONDS", saved);
+        }
+    }
+
+    private static HttpResponseMessage RateLimited() => DropboxStub.Json((HttpStatusCode)429,
+        "{\"error_summary\": \"too_many_requests/..\", \"error\": {\"reason\": {\".tag\": \"too_many_requests\"}, \"retry_after\": 1}}");
 
     [Fact]
     public async Task Restore_OfAnInvalidRevision_IsNotTriedAgain()
@@ -351,8 +379,8 @@ public class DropboxServiceClientFileTests
     }
 }
 
-/// <summary>The upload session sizes are process-wide, so tests that upload do not run beside a test that changes them.</summary>
-[CollectionDefinition(Name)]
+/// <summary>The upload session sizes and the retry time limit are process-wide, so nothing runs beside a test that changes them.</summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
 public class UploadSessionCollection
 {
     public const string Name = "Upload session sizes";
