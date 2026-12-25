@@ -210,6 +210,33 @@ public sealed class CredentialCmdletTests : IDisposable
     }
 
     [Fact]
+    public void Set_ANewEmailForAnotherApp_DoesNotTakeOverAnAccountWithoutAnEmail()
+    {
+        RunWithoutErrors("Set-DropboxCredential -AppKey first-key -AppSecret first-secret -RefreshToken first-token");
+
+        var error = Assert.Single(Run("Set-DropboxCredential -Account second@example.com -AppKey second-key").Errors);
+
+        Assert.StartsWith("AnotherAccountIsPending", error.FullyQualifiedErrorId);
+        var saved = Assert.Single(CredentialStore.ListAccounts()).Account;
+        Assert.Null(saved.Email);
+        Assert.Equal("first-key", saved.AppKey);
+        Assert.Equal("first-token", saved.RefreshToken);
+    }
+
+    [Fact]
+    public void Set_AnEmailForTheSameApp_CompletesAnAccountWithoutAnEmail()
+    {
+        RunWithoutErrors("Set-DropboxCredential -AppKey first-key -RefreshToken first-token");
+
+        RunWithoutErrors("Set-DropboxCredential -Account first@example.com -AppKey first-key -AppSecret first-secret");
+
+        var saved = Assert.Single(CredentialStore.ListAccounts()).Account;
+        Assert.Equal("first@example.com", saved.Email);
+        Assert.Equal("first-token", saved.RefreshToken);
+        Assert.Equal("first-secret", saved.AppSecret);
+    }
+
+    [Fact]
     public void Remove_RemovesOnlyTheChosenAccount()
     {
         SaveWorkAndHome();

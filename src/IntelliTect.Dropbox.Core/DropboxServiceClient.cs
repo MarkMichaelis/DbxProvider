@@ -297,14 +297,16 @@ namespace IntelliTect.Dropbox
         public virtual Task<bool> ItemExistsAsync(string path, CancellationToken cancellationToken = default) =>
             RetryAsync(_ => ItemExistsCoreAsync(path), cancellationToken);
 
-        /// <summary>Dropbox does not allow such a path, so no item can be there.</summary>
-        private static bool IsMalformedPath(ApiException<GetMetadataError> ex) =>
-            ex.ErrorResponse.IsPath && ex.ErrorResponse.AsPath.Value.IsMalformedPath;
+        /// <summary>
+        /// Dropbox does not allow such a path, or a parent in it is a file, so no item can be there.
+        /// </summary>
+        private static bool IsImpossiblePath(ApiException<GetMetadataError> ex) =>
+            ex.ErrorResponse.IsPath && ex.ErrorResponse.AsPath.Value is { } path && (path.IsMalformedPath || path.IsNotFolder);
 
         private async Task<bool> ItemExistsCoreAsync(string path)
         {
             try { await GetMetadataAsync(path); return true; }
-            catch (ApiException<GetMetadataError> ex) when (IsPathNotFound(ex) || IsMalformedPath(ex)) { return false; }
+            catch (ApiException<GetMetadataError> ex) when (IsPathNotFound(ex) || IsImpossiblePath(ex)) { return false; }
         }
 
         #endregion
@@ -499,11 +501,14 @@ namespace IntelliTect.Dropbox
             while (ex is AggregateException agg && agg.InnerExceptions.Count == 1) ex = agg.InnerExceptions[0];
             return ex switch
             {
-                ApiException<ListFolderError> { ErrorResponse.IsPath: true } f =>
-                    f.ErrorResponse.AsPath.Value is { } path && (path.IsNotFolder || path.IsNotFound || path.IsMalformedPath),
+                ApiException<ListFolderError> { ErrorResponse.IsPath: true } f => IsNoFolder(f.ErrorResponse.AsPath.Value),
+                ApiException<ListFolderContinueError> { ErrorResponse.IsPath: true } f => IsNoFolder(f.ErrorResponse.AsPath.Value),
                 DropboxPathNotFoundException => true,
                 _ => false,
             };
+
+            static bool IsNoFolder(LookupError? path) =>
+                path is not null && (path.IsNotFolder || path.IsNotFound || path.IsMalformedPath);
         }
 
         #endregion
@@ -759,12 +764,35 @@ namespace IntelliTect.Dropbox
         }
 
         public virtual Task<DropboxItem> RestoreAsync(string path, string rev, CancellationToken cancellationToken = default) =>
-            RetryAsync(_ => RestoreCoreAsync(path, rev), cancellationToken);
+            RetryAsync(ct => RestoreCoreAsync(path, rev, ct), cancellationToken);
 
-        private async Task<DropboxItem> RestoreCoreAsync(string path, string rev)
+        /// <summary>
+        /// The waits before each new try of a restore that Dropbox is still working on,
+        /// about 90 seconds in all.
+        /// </summary>
+        private static readonly int[] RestoreInProgressWaitSeconds = { 1, 2, 4, 8, 16, 30, 30 };
+
+        private async Task<DropboxItem> RestoreCoreAsync(string path, string rev, CancellationToken cancellationToken)
         {
-            var metadata = await _client.Files.RestoreAsync(NormalizePath(path), rev);
-            return MapMetadataToItem(metadata);
+            var budget = RetryBudget.Resolve();
+            var waited = TimeSpan.Zero;
+            for (int attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    return MapMetadataToItem(await _client.Files.RestoreAsync(NormalizePath(path), rev));
+                }
+                catch (ApiException<RestoreError> ex) when (
+                    ex.ErrorResponse.IsInProgress && attempt < RestoreInProgressWaitSeconds.Length)
+                {
+                    var wait = TimeSpan.FromSeconds(RestoreInProgressWaitSeconds[attempt]);
+                    budget.RecordAttempt(RetryClassification.SoftThrottle);
+                    if (!budget.TryConsumeWait(wait, out _)) throw;
+                    waited += wait;
+                    _rateLimitNotifier?.OnRateLimited(attempt + 1, wait, waited, "a restore of this file is in progress");
+                    await (_rateLimitDelay ?? SystemDelay.Instance).DelayAsync(wait, cancellationToken);
+                }
+            }
         }
 
         #endregion
