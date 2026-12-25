@@ -227,6 +227,45 @@ public sealed class CredentialCmdletTests : IDisposable
         Assert.Equal("first-token", saved.RefreshToken);
     }
 
+    [Theory]
+    [InlineData("-AppKey first-key", "-AppKey first-key")]
+    [InlineData("", "")]
+    [InlineData("-Account first@example.com -AppKey first-key", "-AppKey first-key")]
+    public void Set_ANewAccountIdWithAnotherToken_DoesNotTakeOverAWaitingAccount(string first, string second)
+    {
+        RunWithoutErrors($"Set-DropboxCredential {first} -RefreshToken first-token");
+
+        var error = Assert.Single(Run($"Set-DropboxCredential -Account dbid:second {second} -RefreshToken second-token").Errors);
+
+        Assert.StartsWith("AnotherAccountIsPending", error.FullyQualifiedErrorId);
+        var saved = Assert.Single(CredentialStore.ListAccounts()).Account;
+        Assert.Null(saved.AccountId);
+        Assert.Equal("first-token", saved.RefreshToken);
+    }
+
+    [Fact]
+    public void Set_ANewAccountIdOfAnotherApp_IsSavedBesideAWaitingAccount()
+    {
+        RunWithoutErrors("Set-DropboxCredential -AppKey first-key -RefreshToken first-token");
+
+        RunWithoutErrors("Set-DropboxCredential -Account dbid:second -AppKey second-key -RefreshToken second-token");
+
+        Assert.Equal(new[] { "first-token", "second-token" },
+            CredentialStore.ListAccounts().Select(e => e.Account.RefreshToken).Order());
+    }
+
+    [Fact]
+    public void Set_AnAccountIdWithoutAnotherToken_CompletesAWaitingAccount()
+    {
+        RunWithoutErrors("Set-DropboxCredential -AppKey first-key -RefreshToken first-token");
+
+        RunWithoutErrors("Set-DropboxCredential -Account dbid:first -AppSecret first-secret");
+
+        var saved = Assert.Single(CredentialStore.ListAccounts()).Account;
+        Assert.Equal("dbid:first", saved.AccountId);
+        Assert.Equal("first-token", saved.RefreshToken);
+    }
+
     [Fact]
     public void Set_AnEmailForTheSameApp_CompletesAnAccountWithoutAnEmail()
     {

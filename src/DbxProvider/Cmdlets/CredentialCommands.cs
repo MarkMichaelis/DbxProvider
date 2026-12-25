@@ -176,29 +176,25 @@ namespace DbxProvider.Cmdlets
                 // Without credentials there is nothing to create, so the account is mistyped.
                 bool hasCredentials = !string.IsNullOrEmpty(AppKey) || !string.IsNullOrEmpty(AppSecret)
                                       || !string.IsNullOrEmpty(RefreshToken);
-                if (hasCredentials && Account!.StartsWith("dbid:", StringComparison.Ordinal))
-                    targetAccountId = Account;
-                else if (hasCredentials && Account!.Contains('@'))
+                bool isAccountId = Account!.StartsWith("dbid:", StringComparison.Ordinal);
+                if (hasCredentials && (isAccountId || Account!.Contains('@')))
                 {
                     // An account without an accountId waits under one shared key for its first
-                    // sign-in. One without an email is another account when its app or its
-                    // refresh token differs: two accounts can use the same app.
-                    var pending = CredentialStore.ListAccounts().FirstOrDefault(e =>
-                        string.IsNullOrEmpty(e.Account.AccountId) &&
-                        (!string.IsNullOrEmpty(e.Account.Email) ||
-                         Differ(AppKey, e.Account.AppKey) || Differ(RefreshToken, e.Account.RefreshToken)));
-                    if (pending != null)
+                    // sign-in, so saving another one there would replace its refresh token.
+                    var pending = CredentialStore.ListAccounts()
+                        .FirstOrDefault(e => string.IsNullOrEmpty(e.Account.AccountId))?.Account;
+                    if (pending != null && IsAnotherAccount(pending, isAccountId))
                     {
                         WriteError(new ErrorRecord(
                             new InvalidOperationException(
-                                $"{(string.IsNullOrEmpty(pending.Account.Email) ? "An account without an email" : $"'{pending.Account.Email}'")} " +
+                                $"{(string.IsNullOrEmpty(pending.Email) ? "An account without an email" : $"'{pending.Email}'")} " +
                                 "has not signed in yet, and only one such account can be saved. " +
-                                "Run Connect-Dropbox for it or remove it with Remove-DropboxCredential first, " +
-                                "or pass the accountId (dbid:...) of the new account."),
+                                "Run Connect-Dropbox for it or remove it with Remove-DropboxCredential first."),
                             "AnotherAccountIsPending", ErrorCategory.ResourceExists, Account));
                         return;
                     }
-                    targetEmail = Account;
+                    if (isAccountId) targetAccountId = Account;
+                    else targetEmail = Account;
                 }
                 else
                 {
@@ -224,6 +220,19 @@ namespace DbxProvider.Cmdlets
             if (!string.IsNullOrEmpty(CredentialStore.LastSaveWarning))
                 WriteWarning(CredentialStore.LastSaveWarning);
             WriteVerbose($"Credentials saved to {CredentialStore.CredentialFilePath}.");
+        }
+
+        /// <summary>
+        /// Whether the new account cannot be the one that waits for its first sign-in.
+        /// Two accounts can use the same app, so a different refresh token is enough.
+        /// </summary>
+        private bool IsAnotherAccount(StoredAccount pending, bool isAccountId)
+        {
+            // An accountId gets an entry of its own when the app differs.
+            if (isAccountId)
+                return !Differ(AppKey, pending.AppKey) && Differ(RefreshToken, pending.RefreshToken);
+            return !string.IsNullOrEmpty(pending.Email)
+                || Differ(AppKey, pending.AppKey) || Differ(RefreshToken, pending.RefreshToken);
         }
 
         /// <summary>True when both values are given and are not the same.</summary>
