@@ -763,8 +763,20 @@ namespace IntelliTect.Dropbox
             }).ToList();
         }
 
-        public virtual Task<DropboxItem> RestoreAsync(string path, string rev, CancellationToken cancellationToken = default) =>
-            RetryAsync(ct => RestoreCoreAsync(path, rev, ct), cancellationToken);
+        public virtual Task<DropboxItem> RestoreAsync(string path, string rev, CancellationToken cancellationToken = default)
+        {
+            // One schedule for the whole call: a rate limit in between must not start it again.
+            var progress = new RestoreProgress();
+            return RetryAsync(ct => RestoreCoreAsync(path, rev, progress, ct), cancellationToken);
+        }
+
+        /// <summary>How long one restore has waited for Dropbox to finish its work on the file.</summary>
+        private sealed class RestoreProgress
+        {
+            public RetryBudget Budget { get; } = RetryBudget.Resolve();
+            public int Waits { get; set; }
+            public TimeSpan Waited { get; set; }
+        }
 
         /// <summary>
         /// The waits before each new try of a restore that Dropbox is still working on,
@@ -772,24 +784,22 @@ namespace IntelliTect.Dropbox
         /// </summary>
         private static readonly int[] RestoreInProgressWaitSeconds = { 1, 2, 4, 8, 16, 30, 30 };
 
-        private async Task<DropboxItem> RestoreCoreAsync(string path, string rev, CancellationToken cancellationToken)
+        private async Task<DropboxItem> RestoreCoreAsync(string path, string rev, RestoreProgress progress, CancellationToken cancellationToken)
         {
-            var budget = RetryBudget.Resolve();
-            var waited = TimeSpan.Zero;
-            for (int attempt = 0; ; attempt++)
+            while (true)
             {
                 try
                 {
                     return MapMetadataToItem(await _client.Files.RestoreAsync(NormalizePath(path), rev));
                 }
                 catch (ApiException<RestoreError> ex) when (
-                    ex.ErrorResponse.IsInProgress && attempt < RestoreInProgressWaitSeconds.Length)
+                    ex.ErrorResponse.IsInProgress && progress.Waits < RestoreInProgressWaitSeconds.Length)
                 {
-                    var wait = TimeSpan.FromSeconds(RestoreInProgressWaitSeconds[attempt]);
-                    budget.RecordAttempt(RetryClassification.SoftThrottle);
-                    if (!budget.TryConsumeWait(wait, out _)) throw;
-                    waited += wait;
-                    _rateLimitNotifier?.OnRateLimited(attempt + 1, wait, waited, "a restore of this file is in progress");
+                    var wait = TimeSpan.FromSeconds(RestoreInProgressWaitSeconds[progress.Waits++]);
+                    progress.Budget.RecordAttempt(RetryClassification.SoftThrottle);
+                    if (!progress.Budget.TryConsumeWait(wait, out _)) throw;
+                    progress.Waited += wait;
+                    _rateLimitNotifier?.OnRateLimited(progress.Waits, wait, progress.Waited, "a restore of this file is in progress");
                     await (_rateLimitDelay ?? SystemDelay.Instance).DelayAsync(wait, cancellationToken);
                 }
             }
