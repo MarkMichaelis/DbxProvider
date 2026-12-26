@@ -137,6 +137,22 @@ public sealed class MetadataCacheRemovalTests : IDisposable
     }
 
     [Fact]
+    public async Task GetChildrenAsync_FolderReplacedByFile_DropsItsOldSubtree()
+    {
+        var service = SampleService();
+        using var cache = OpenCache(service);
+        await cache.BuildAsync("/");
+        await cache.GetChildrenAsync("/");
+        service.Items.RemoveAll(i => i.Path == "/A_" || i.Path.StartsWith("/A_/", StringComparison.Ordinal));
+        service.Items.Add(File("/A_"));
+        service.SyncDeltas.Enqueue(new DropboxServiceClient.ListFolderDelta { ResetRequired = true });
+
+        await cache.GetChildrenAsync("/");
+
+        CachedPaths(cache).Should().BeEquivalentTo(SiblingPaths.Concat(new[] { "/A_" }));
+    }
+
+    [Fact]
     public async Task GetChildrenAsync_ItemReplacedInOnePage_KeepsTheNewItem()
     {
         var service = SampleService();

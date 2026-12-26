@@ -1009,7 +1009,7 @@ namespace IntelliTect.Dropbox
         {
             var (items, newCursor) = await _service.ListFolderWithCursorAsync(
                 entry.Path, cancellationToken: cancellationToken);
-            var listed = new HashSet<string>(items.Select(i => MakeKey(i.Path)));
+            var listed = new HashSet<string>(items.Where(i => i.IsFolder).Select(i => MakeKey(i.Path)));
             DeleteSubtrees(new HashSet<string>(
                 entry.Items.Where(i => i.IsFolder).Select(i => MakeKey(i.Path)).Where(k => !listed.Contains(k)),
                 StringComparer.Ordinal));
