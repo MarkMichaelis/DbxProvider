@@ -65,6 +65,8 @@ namespace DbxProvider.Services.LocalCopy
         {
             if (string.IsNullOrWhiteSpace(root)) throw new ArgumentException("A folder path is required.", nameof(root));
             var full = Path.GetFullPath(root);
+            if (Path.GetPathRoot(full) == full)
+                throw new InvalidOperationException($"'{full}' is a filesystem root. Pass a specific subfolder instead.");
             var info = new DirectoryInfo(full);
             if (!info.Exists) throw new DirectoryNotFoundException($"Folder not found: '{full}'.");
             if (info.Attributes.HasFlag(FileAttributes.ReparsePoint))

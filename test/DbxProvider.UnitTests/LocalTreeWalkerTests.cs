@@ -134,6 +134,14 @@ public sealed class LocalTreeWalkerTests : IDisposable
     }
 
     [Fact]
+    public void VolumeRoot_IsRefusedBeforeWalking()
+    {
+        var volumeRoot = Path.GetPathRoot(_root)!;
+        var ex = Assert.Throws<InvalidOperationException>(() => LocalTreeWalker.ValidateRoot(volumeRoot));
+        Assert.Contains("specific subfolder", ex.Message);
+    }
+
+    [Fact]
     public void RootWithoutLinksOnItsPath_IsAccepted()
     {
         Assert.Equal(Path.GetFullPath(_root), LocalTreeWalker.ValidateRoot(_root));
